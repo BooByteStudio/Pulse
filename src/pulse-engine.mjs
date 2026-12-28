@@ -170,6 +170,32 @@ export async function collectSnapshot({
   const tiktok = unpack(ttRes, 'TikTok');
   const x = unpack(xRes, 'X / Twitter');
 
+  // Persist newly resolved YouTube channelId or auto-discovered Meta IDs so future refreshes skip extra lookups
+  if (store && !configOverride) {
+    let configDirty = false;
+    const updatedCfg = {
+      ...config,
+      youtube: { ...(config?.youtube || {}) },
+      meta: { ...(config?.meta || {}) },
+    };
+    if (youtube.ok && youtube.channelId && !updatedCfg.youtube.channelId) {
+      updatedCfg.youtube.channelId = youtube.channelId;
+      configDirty = true;
+    }
+    if (instagram.ok && instagram.discoveredIgUserId && !updatedCfg.meta.igUserId) {
+      updatedCfg.meta.igUserId = instagram.discoveredIgUserId;
+      if (instagram.handle && !updatedCfg.meta.igHandle) updatedCfg.meta.igHandle = instagram.handle;
+      configDirty = true;
+    }
+    if (facebook.ok && facebook.discoveredFbPageId && !updatedCfg.meta.fbPageId) {
+      updatedCfg.meta.fbPageId = facebook.discoveredFbPageId;
+      configDirty = true;
+    }
+    if (configDirty) {
+      try { store.saveConfig(updatedCfg); } catch { /* non-fatal */ }
+    }
+  }
+
   const funnel = await withSourceTimeout(
     fetchCustomFunnel(config, github, { http, timeoutMs }),
     timeoutMs,

@@ -19,33 +19,37 @@ function parseIsoDurationSec(iso) {
 
 export function parseYouTubeChannelInput(input) {
   const raw = String(input || '').trim();
-  if (!raw) return { channelId: '', handle: '' };
+  if (!raw) return { channelId: '', handle: '', legacyPath: '' };
   if (/^UC[a-zA-Z0-9_-]{20,}$/.test(raw)) {
-    return { channelId: raw, handle: '' };
+    return { channelId: raw, handle: '', legacyPath: '' };
   }
   const chMatch = raw.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]{20,})/i);
   if (chMatch) {
-    return { channelId: chMatch[1], handle: '' };
+    return { channelId: chMatch[1], handle: '', legacyPath: '' };
   }
   const handleUrlMatch = raw.match(/youtube\.com\/(@[a-zA-Z0-9_.-]+)/i);
   if (handleUrlMatch) {
-    return { channelId: '', handle: handleUrlMatch[1] };
+    return { channelId: '', handle: handleUrlMatch[1], legacyPath: '' };
+  }
+  const legacyUrlMatch = raw.match(/youtube\.com\/((?:c|user)\/[a-zA-Z0-9_.-]+)/i);
+  if (legacyUrlMatch) {
+    return { channelId: '', handle: '', legacyPath: legacyUrlMatch[1] };
   }
   if (raw.startsWith('@')) {
-    return { channelId: '', handle: raw };
+    return { channelId: '', handle: raw.split(/[/?#]/)[0], legacyPath: '' };
   }
   if (/^[a-zA-Z0-9_.-]{3,50}$/.test(raw)) {
-    return { channelId: '', handle: `@${raw}` };
+    return { channelId: '', handle: `@${raw}`, legacyPath: '' };
   }
-  return { channelId: '', handle: '' };
+  return { channelId: '', handle: '', legacyPath: '' };
 }
 
 export async function resolveYouTubeChannelId(input, apiKey = '', http = httpRequest, timeoutMs = 4500) {
   const parsed = parseYouTubeChannelInput(input);
-  if (parsed.channelId) return parsed;
-  if (!parsed.handle) return { channelId: '', handle: '' };
+  if (parsed.channelId) return { channelId: parsed.channelId, handle: parsed.handle };
+  if (!parsed.handle && !parsed.legacyPath) return { channelId: '', handle: '' };
 
-  if (apiKey) {
+  if (apiKey && parsed.handle) {
     try {
       const r = await http(
         `https://www.googleapis.com/youtube/v3/channels?part=id,snippet&forHandle=${encodeURIComponent(parsed.handle)}&key=${encodeURIComponent(apiKey)}`,
@@ -61,20 +65,32 @@ export async function resolveYouTubeChannelId(input, apiKey = '', http = httpReq
   }
 
   try {
-    const page = await http(`https://www.youtube.com/${encodeURIComponent(parsed.handle)}`, { timeoutMs });
+    const pathPart = parsed.handle
+      ? encodeURIComponent(parsed.handle)
+      : parsed.legacyPath.split('/').map(encodeURIComponent).join('/');
+    // SOCS cookie prevents EU/EEA consent.youtube.com redirect when reading public channel metadata
+    const page = await http(`https://www.youtube.com/${pathPart}`, {
+      timeoutMs,
+      headers: {
+        'Accept-Language': 'en-US,en;q=0.9',
+        Cookie: 'SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg',
+      },
+    });
     if (page.ok && page.text) {
       const m =
         page.text.match(/<meta\s+itemprop="identifier"\s+content="(UC[a-zA-Z0-9_-]{20,})"/i) ||
+        page.text.match(/channel_id=(UC[a-zA-Z0-9_-]{20,})/) ||
+        page.text.match(/"externalId":"(UC[a-zA-Z0-9_-]{20,})"/) ||
         page.text.match(/"browseId":"(UC[a-zA-Z0-9_-]{20,})"/);
       if (m?.[1]) {
-        return { channelId: m[1], handle: parsed.handle };
+        return { channelId: m[1], handle: parsed.handle || `@${parsed.legacyPath.split('/')[1]}` };
       }
     }
   } catch {
     // Non-fatal
   }
 
-  return { channelId: '', handle: parsed.handle };
+  return { channelId: '', handle: parsed.handle || parsed.legacyPath };
 }
 
 async function fetchAtom(channelId, http, timeoutMs) {

@@ -1116,6 +1116,35 @@ textarea {
   flex: 1 1 auto;
 }
 
+.setup-guide {
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.setup-guide summary {
+  cursor: pointer;
+  color: var(--cyan);
+  font-weight: 600;
+  user-select: none;
+}
+
+.setup-guide-list {
+  margin: 10px 0 2px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  line-height: 1.45;
+}
+
+.setup-guide-list strong {
+  color: var(--text);
+}
+
 /* Flex Card Studio */
 .flex-layout {
   display: grid;

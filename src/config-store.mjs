@@ -88,12 +88,68 @@ function cleanStr(val, maxLen = 200) {
   return String(val ?? '').trim().slice(0, maxLen);
 }
 
-function cleanStrArray(val, maxItems = 20, maxLen = 100) {
+export function parseGitHubOwnerInput(rawOwner, existingRepos = []) {
+  const s = cleanStr(rawOwner, 200).replace(/^@+/, '');
+  if (!s) return { owner: '', impliedRepo: '' };
+  const urlMatch = s.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)(?:\/([A-Za-z0-9_.-]+))?/i);
+  if (urlMatch) {
+    const owner = urlMatch[1];
+    const repoCandidate = (urlMatch[2] || '').replace(/\.git$/i, '');
+    const reserved = new Set(['orgs', 'users', 'settings', 'sponsors', 'repositories', 'tab']);
+    const impliedRepo = repoCandidate && !reserved.has(repoCandidate.toLowerCase()) ? repoCandidate : '';
+    return { owner: owner.slice(0, 60), impliedRepo: existingRepos.length === 0 ? impliedRepo : '' };
+  }
+  const slashMatch = s.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (slashMatch) {
+    return {
+      owner: slashMatch[1].slice(0, 60),
+      impliedRepo: existingRepos.length === 0 ? slashMatch[2].replace(/\.git$/i, '') : '',
+    };
+  }
+  return { owner: s.split('/')[0].slice(0, 60), impliedRepo: '' };
+}
+
+export function normalizeNpmInput(raw) {
+  let s = cleanStr(raw, 200)
+    .replace(/^(?:npm\s+(?:i|install|add)\s+(?:-[gDSE]+\s+)*|npx\s+)/i, '')
+    .trim();
+  const m = s.match(/(?:https?:\/\/)?(?:www\.)?npmjs\.com\/package\/((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)/i);
+  if (m) return m[1];
+  // Strip trailing version specifier like pkg@1.2.3 (preserving leading @scope/pkg)
+  if (s.startsWith('@')) {
+    const secondAt = s.indexOf('@', 1);
+    if (secondAt > 1) s = s.slice(0, secondAt);
+  } else if (s.includes('@')) {
+    s = s.split('@')[0];
+  }
+  return s.replace(/\/+$/, '').slice(0, 120);
+}
+
+export function normalizePypiInput(raw) {
+  const s = cleanStr(raw, 200)
+    .replace(/^(?:pip3?\s+install\s+(?:-[Uqe]+\s+)*|uv\s+(?:pip\s+install|add)\s+)/i, '')
+    .trim();
+  const m = s.match(/(?:https?:\/\/)?pypi\.org\/project\/([A-Za-z0-9_.-]+)/i);
+  if (m) return m[1];
+  return s.split(/[=<>~!\s/]/)[0].slice(0, 120);
+}
+
+export function normalizeDockerInput(raw) {
+  const s = cleanStr(raw, 200).replace(/^docker\s+pull\s+/i, '').trim();
+  const rMatch = s.match(/(?:https?:\/\/)?hub\.docker\.com\/r\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
+  if (rMatch) return rMatch[1];
+  const offMatch = s.match(/(?:https?:\/\/)?hub\.docker\.com\/_\/([A-Za-z0-9_.-]+)/i);
+  if (offMatch) return offMatch[1];
+  return s.split(':')[0].replace(/\/+$/, '').slice(0, 120);
+}
+
+function cleanStrArray(val, maxItems = 20, maxLen = 100, transformFn = null) {
   if (!Array.isArray(val)) return [];
   const seen = new Set();
   const out = [];
   for (const raw of val) {
-    const s = cleanStr(raw, maxLen);
+    const mapped = transformFn ? transformFn(raw) : raw;
+    const s = cleanStr(mapped, maxLen);
     if (!s) continue;
     const key = s.toLowerCase();
     if (seen.has(key)) continue;
@@ -134,22 +190,32 @@ export function sanitizeConfig(input = {}) {
   const rawFbUrl = cleanStr(meta.fbPageUrl, 300);
   const safeFbUrl = /^https?:\/\//i.test(rawFbUrl) ? rawFbUrl : '';
 
+  const explicitRepos = cleanStrArray(gh.repos, 20, 100, (r) => {
+    const s = cleanStr(r, 160);
+    const m = s.match(/(?:github\.com\/[A-Za-z0-9_.-]+\/)?([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+    return m ? m[1] : s;
+  });
+  const parsedOwner = parseGitHubOwnerInput(gh.owner, explicitRepos);
+  const finalRepos = parsedOwner.impliedRepo ? [parsedOwner.impliedRepo] : explicitRepos;
+
   return {
     schemaVersion: 1,
     brandName: cleanStr(src.brandName, 60) || def.brandName,
     brandTagline: cleanStr(src.brandTagline, 120) || def.brandTagline,
     github: {
-      owner: cleanStr(gh.owner, 60).replace(/^@+/, ''),
-      repos: cleanStrArray(gh.repos, 20, 100),
-      prRepos: cleanStrArray(gh.prRepos, 10, 120).filter((r) => /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(r)),
+      owner: parsedOwner.owner,
+      repos: finalRepos,
+      prRepos: cleanStrArray(gh.prRepos, 10, 120, (r) =>
+        cleanStr(r, 200).replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, '').replace(/\/+$/, '')
+      ).filter((r) => /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(r)),
       crawlerHitsPerAsset: Number.isFinite(crawlerHits) && crawlerHits >= 0 && crawlerHits <= 20
         ? Math.round(crawlerHits)
         : 3,
     },
     packages: {
-      npm: cleanStrArray(pkg.npm, 15, 120),
-      pypi: cleanStrArray(pkg.pypi, 15, 120),
-      docker: cleanStrArray(pkg.docker, 15, 120),
+      npm: cleanStrArray(pkg.npm, 15, 120, normalizeNpmInput),
+      pypi: cleanStrArray(pkg.pypi, 15, 120, normalizePypiInput),
+      docker: cleanStrArray(pkg.docker, 15, 120, normalizeDockerInput),
     },
     youtube: {
       channelInput: cleanStr(yt.channelInput, 160),
@@ -388,6 +454,7 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
   }
 
   function hasAnySourceConfigured(cfg = loadConfig()) {
+    const secrets = readSecrets();
     return Boolean(
       cfg.github.owner ||
       cfg.youtube.channelInput ||
@@ -397,6 +464,11 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
       cfg.packages.docker.length > 0 ||
       cfg.meta.igUserId ||
       cfg.meta.fbPageId ||
+      secrets.META_PAGE_ACCESS_TOKEN ||
+      secrets.TIKTOK_REFRESH_TOKEN ||
+      secrets.TIKTOK_ACCESS_TOKEN ||
+      secrets.X_OAUTH2_REFRESH_TOKEN ||
+      secrets.X_OAUTH2_ACCESS_TOKEN ||
       cfg.funnel.url
     );
   }

@@ -49,10 +49,10 @@ npm start
 
 ## What It Does
 
-- **Zero-Key Release & Package Tracking:** Enter a GitHub username/org, a YouTube `@handle`, and optional npm, PyPI, or Docker Hub packages to load live numbers immediately without creating developer portal apps.
+- **Zero-Key Release & Package Tracking:** Paste a bare handle or a full URL for GitHub (`torvalds` or `https://github.com/org/repo`), YouTube (`@handle` or channel URL), npm (`vite`, `@scope/pkg`, or `npmjs.com` URL), PyPI, or Docker Hub to load live numbers immediately without creating developer portal apps.
 - **Installer-Only `Est. Human Installs`:** Separates actual binary installers from checksums/manifests and applies a configurable mirror/scanner baseline offset (details below). Also tracks open/merged PRs in external package repos such as `microsoft/winget-pkgs`.
 - **Cross-Platform Video Showdown:** Clusters the same video across YouTube, Instagram Reels, Facebook Reels, TikTok, and X by normalized title tokens and a 72-hour publish window so you can compare views side by side in one row.
-- **Local HTML5 Canvas Share Cards (`1200x675` & `1080x1080`):** Exports pure `#000000` OLED PNG milestone cards locally in your browser. Revenue metrics are unchecked by default so you never share private store numbers unless you opt in.
+- **Local HTML5 Canvas Share Cards (`1200x675` & `1080x1080`):** Exports pure `#000000` OLED PNG milestone cards locally in your browser. Revenue metrics are unchecked by default, and the `boobyte.com/pulse` footer credit is a persisted 1-click toggle.
 
 ![BooByte Pulse Flex Card Studio](docs/screenshot-flex-card.png)
 
@@ -79,8 +79,8 @@ BooByte Pulse computes `Est. Human Installs` in two transparent steps:
 | **GitHub Releases & PRs** | Zero-key (`60/hr`), optional `GITHUB_TOKEN` (`5,000/hr`) | Public repos, releases, asset breakdown, stars/forks/issues, external PR search, ETag `304` + rate-limit disk cache |
 | **npm / PyPI / Docker Hub** | Zero-key | `api.npmjs.org` (30d/7d, scoped & unscoped), `pypistats.org` (30d/7d), `hub.docker.com` (pulls & stars) |
 | **YouTube** | Zero-key Atom feed, optional `YOUTUBE_DATA_API_KEY` | Resolves `@handle`, channel URL, or `UC...` ID; Data API v3 adds subscriber count and comment inbox |
-| **Instagram Business** | Optional Meta Graph API v22.0 | Profile stats, Reel `views` & `reach` (`instagram_manage_insights`, 1-item scope probe), comments, direct replies |
-| **Facebook Page** | Optional Meta Graph API v22.0 | Page followers, Facebook Reels views/likes/comments, direct replies |
+| **Instagram Business** | Optional Meta Graph API v22.0 | Auto-detects IG Business ID from Meta token; Reel `views` & `reach` (`instagram_manage_insights`), comments, direct replies |
+| **Facebook Page** | Optional Meta Graph API v22.0 | Auto-detects Page ID from Meta token; Page followers, Facebook Reels views/likes/comments, direct replies |
 | **TikTok** | Optional TikTok Display API v2 | `user.info.basic`, `user.info.stats`, `video.list` (`max_count: 20`), single-flight rotating refresh token |
 | **X / Twitter** | Optional BYOK X API v2 OAuth 2.0 | User metrics, recent post impressions/likes, mentions, direct replies, rotating refresh token |
 | **Custom Store Funnel** | Optional JSON URL | Aggregate orders, gross cents, checkout clicks, conversion rate (all non-numeric/PII keys stripped) |
@@ -90,6 +90,7 @@ BooByte Pulse computes `Est. Human Installs` in two transparent steps:
 ## Security & Local Threat Model
 
 - **Loopback Only:** Binds strictly to `127.0.0.1` (never `0.0.0.0`).
+- **Zero Startup Phone-Home:** Makes zero outbound network requests until you configure a data source, and never pings `boobyte.com` for update checks, license checks, or usage analytics.
 - **DNS-Rebinding & CSRF Guards:** Rejects unexpected `Host` headers (`403`), enforces `X-Pulse-Request: 1` + `Content-Type: application/json` + `Origin` validation on all mutating routes (`403`/`415`), and caps JSON bodies at `32 KiB` (`413`).
 - **Strict CSP & Redirect Hygiene:** `script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'` (zero inline scripts or inline handlers). Upstream HTTP redirects across origins automatically strip `Authorization` and `Cookie` headers.
 - **Credential Vault (`AES-256-GCM` + OS Key Protection):**

@@ -286,17 +286,25 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
   }
 
   const explicitRepos = Array.isArray(config?.github?.repos) ? config.github.repos.filter(Boolean) : [];
+  const maxAutoRepos = ghToken ? 12 : 8;
   const targetRepoNames = explicitRepos.length > 0
     ? explicitRepos
     : ownerRepos
         .filter((r) => !r.fork && !r.archived)
         .sort((a, b) => (safeNum(b.stargazers_count) - safeNum(a.stargazers_count)) || (safeTime(b.pushed_at) - safeTime(a.pushed_at)))
-        .slice(0, 12)
+        .slice(0, maxAutoRepos)
         .map((r) => r.name);
 
   const repoResults = await Promise.all(
     targetRepoNames.map(async (repoName) => {
-      const meta = metaByRepo.get(String(repoName).toLowerCase());
+      let meta = metaByRepo.get(String(repoName).toLowerCase());
+      if (!meta && explicitRepos.length > 0 && explicitRepos.length <= 6) {
+        const singleMetaRes = await githubGetJson(
+          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`,
+          { headers, http, cache, timeoutMs }
+        ).catch(() => ({ ok: false }));
+        if (singleMetaRes.ok && singleMetaRes.json) meta = singleMetaRes.json;
+      }
       const engagement = {
         stars: safeNum(meta?.stargazers_count),
         forks: safeNum(meta?.forks_count),

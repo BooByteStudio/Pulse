@@ -182,6 +182,11 @@ function renderHeaderAndBanner(snap) {
   if (snap.demoMode) {
     banner.classList.add('is-demo');
     $('statusText').textContent = 'Viewing Demo Mode (@northwind_dev). Click Connect Your Accounts to load your own GitHub, YouTube, and package stats in 10 seconds.';
+    btnConnectDemo.textContent = 'Connect Your Accounts (10s)';
+    btnConnectDemo.classList.remove('hidden');
+  } else if (snap.needsOnboarding) {
+    $('statusText').textContent = 'No sources configured yet. Add a GitHub handle, YouTube @handle, or package name in 10 seconds (zero API keys required).';
+    btnConnectDemo.textContent = 'Quick Setup (10s)';
     btnConnectDemo.classList.remove('hidden');
   } else {
     btnConnectDemo.classList.add('hidden');
@@ -444,6 +449,26 @@ function renderReleasesAndPackages(snap) {
           ].filter(([, count]) => Number(count) > 0);
 
           const repoUrl = safeHref(repo.url);
+          const hasReleases = Number(repo.releasesCount || 0) > 0;
+          const tagText = hasReleases ? (repo.latestTag || 'Release') : (repo.language || 'Source');
+          const tagCls = hasReleases ? 'pill pill-cyan mono' : 'pill mono';
+          const statsRow = hasReleases
+            ? el(
+                'div',
+                { class: 'repo-stats' },
+                el('span', {}, 'Human: ', el('strong', { text: fmtInt(repo.estHumanInstalls) })),
+                el('span', {}, 'Installers: ', el('strong', { text: fmtInt(repo.installerDownloads) })),
+                el('span', {}, 'Raw: ', el('strong', { text: fmtInt(repo.totalDownloads) })),
+                el('span', {}, 'Stars: ', el('strong', { text: fmtInt(repo.stars) }))
+              )
+            : el(
+                'div',
+                { class: 'repo-stats' },
+                el('span', {}, 'Stars: ', el('strong', { text: fmtInt(repo.stars) })),
+                el('span', {}, 'Forks: ', el('strong', { text: fmtInt(repo.forks) })),
+                el('span', {}, 'Open issues: ', el('strong', { text: fmtInt(repo.openIssues) })),
+                el('span', { class: 'field-hint', text: 'No binary releases' })
+              );
           const card = el(
             'div',
             { class: 'repo-card' },
@@ -453,16 +478,9 @@ function renderReleasesAndPackages(snap) {
               repoUrl
                 ? el('a', { class: 'repo-name', href: repoUrl, target: '_blank', rel: 'noopener noreferrer', text: repo.repo })
                 : el('span', { class: 'repo-name', text: repo.repo }),
-              el('span', { class: 'pill pill-cyan mono', text: repo.latestTag || 'No tag' })
+              el('span', { class: tagCls, text: tagText })
             ),
-            el(
-              'div',
-              { class: 'repo-stats' },
-              el('span', {}, 'Human: ', el('strong', { text: fmtInt(repo.estHumanInstalls) })),
-              el('span', {}, 'Installers: ', el('strong', { text: fmtInt(repo.installerDownloads) })),
-              el('span', {}, 'Raw: ', el('strong', { text: fmtInt(repo.totalDownloads) })),
-              el('span', {}, 'Stars: ', el('strong', { text: fmtInt(repo.stars) }))
-            ),
+            statsRow,
             osTags.length > 0
               ? el(
                   'div',
@@ -1342,6 +1360,9 @@ function openFlexModal() {
     const hasPkgs = Boolean(state.snapshot.packages?.configured || Number(state.snapshot.totals?.packageMonthlyDownloads || 0) > 0);
     const hasShowdown = Boolean(state.snapshot.showdown?.topPlatform?.platform);
     state.flex.showPackages = hasPkgs || hasShowdown;
+    if (state.config?.ui && typeof state.config.ui.flexWatermark === 'boolean') {
+      state.flex.showWatermark = state.config.ui.flexWatermark;
+    }
   }
   $('flexHeadline').value = state.flex.headline;
   $('flexSubtitle').value = state.flex.subtitle;
@@ -1549,11 +1570,12 @@ function wireEvents() {
   $('onboardingForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (onboardingSaving) return;
-    const ghOwner = $('obGithubOwner').value.trim().replace(/^@+/, '');
+    const ghOwner = $('obGithubOwner').value.trim();
     const ytInput = $('obYoutubeInput').value.trim();
     const npm = parseCsvList($('obNpm').value);
     const pypi = parseCsvList($('obPypi').value);
-    const brandName = $('obBrandName').value.trim() || (ghOwner ? `${ghOwner} Studio` : 'My Studio');
+    const ghHandleGuess = ghOwner.replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, '').replace(/^@+/, '').split('/')[0];
+    const brandName = $('obBrandName').value.trim() || (ghHandleGuess ? ghHandleGuess : 'My Studio');
 
     if (!ghOwner && !ytInput && npm.length === 0 && pypi.length === 0) {
       showToast('Enter at least one handle or package, or try Demo Mode.', true);
@@ -1651,6 +1673,17 @@ function wireEvents() {
     $(id).addEventListener('change', (ev) => {
       state.flex[prop] = ev.target.checked;
       renderFlexCanvas();
+      if (prop === 'showWatermark' && state.config) {
+        const nextCfg = {
+          ...state.config,
+          ui: { ...(state.config.ui || {}), flexWatermark: ev.target.checked },
+        };
+        state.config = nextCfg;
+        apiJson('/api/config', {
+          method: 'POST',
+          body: JSON.stringify({ config: nextCfg, exitDemo: false }),
+        }).catch(() => {});
+      }
     });
   }
 

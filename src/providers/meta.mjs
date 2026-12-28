@@ -42,10 +42,89 @@ function extractInsightMetric(insightsJson, names) {
   return 0;
 }
 
+const metaDiscoveryMemo = new Map();
+
+export async function discoverMetaAccountIds(token, http = httpRequest, timeoutMs = 4500) {
+  const cleanTok = String(token || '').trim();
+  if (!cleanTok) return { fbPageId: '', igUserId: '', igHandle: '', fbPageUrl: '' };
+
+  const cacheKey = `${cleanTok.slice(0, 12)}:${cleanTok.length}`;
+  if (http === httpRequest && metaDiscoveryMemo.has(cacheKey)) {
+    return metaDiscoveryMemo.get(cacheKey);
+  }
+
+  const promise = (async () => {
+    let fbPageId = '';
+    let igUserId = '';
+    let igHandle = '';
+    let fbPageUrl = '';
+
+    // 1. Probe /me first (works directly when token is a Page Access Token)
+    const meRes = await http(
+      `https://graph.facebook.com/v22.0/me?fields=id,name,link,category,instagram_business_account{id,username}&access_token=${encodeURIComponent(cleanTok)}`,
+      { timeoutMs }
+    ).catch(() => ({ ok: false }));
+
+    if (meRes.ok && meRes.json?.id) {
+      const me = meRes.json;
+      if (me.instagram_business_account?.id || me.category) {
+        fbPageId = String(me.id);
+        fbPageUrl = String(me.link || '');
+        if (me.instagram_business_account?.id) {
+          igUserId = String(me.instagram_business_account.id);
+          igHandle = me.instagram_business_account.username ? `@${me.instagram_business_account.username}` : '';
+        }
+      }
+    }
+
+    // 2. If /me was a User token (or lacked IG link), check /me/accounts
+    if (!fbPageId || !igUserId) {
+      const accRes = await http(
+        `https://graph.facebook.com/v22.0/me/accounts?fields=id,name,link,instagram_business_account{id,username}&limit=10&access_token=${encodeURIComponent(cleanTok)}`,
+        { timeoutMs }
+      ).catch(() => ({ ok: false }));
+      const pages = accRes.ok && Array.isArray(accRes.json?.data) ? accRes.json.data : [];
+      if (pages.length > 0) {
+        const pageWithIg = pages.find((p) => p?.instagram_business_account?.id);
+        const chosenPage = pageWithIg || pages[0];
+        if (!fbPageId && chosenPage?.id) {
+          fbPageId = String(chosenPage.id);
+          fbPageUrl = String(chosenPage.link || '');
+        }
+        if (!igUserId && pageWithIg?.instagram_business_account?.id) {
+          igUserId = String(pageWithIg.instagram_business_account.id);
+          igHandle = pageWithIg.instagram_business_account.username
+            ? `@${pageWithIg.instagram_business_account.username}`
+            : '';
+        }
+      }
+    }
+
+    return { fbPageId, igUserId, igHandle, fbPageUrl };
+  })();
+
+  if (http === httpRequest) {
+    metaDiscoveryMemo.set(cacheKey, promise);
+    promise.catch(() => metaDiscoveryMemo.delete(cacheKey));
+  }
+  return promise;
+}
+
 export async function fetchInstagram(config, secrets = {}, opts = {}) {
   const token = String(secrets.META_PAGE_ACCESS_TOKEN || '').trim();
-  const igId = String(config?.meta?.igUserId || '').trim();
+  const http = opts.http || httpRequest;
+  const timeoutMs = safeNum(opts.timeoutMs || 4500);
+  let igId = String(config?.meta?.igUserId || '').trim();
+  let discoveredIgUserId = '';
   const handle = String(config?.meta?.igHandle || 'Instagram Business').trim();
+
+  if (token && !igId) {
+    const disc = await discoverMetaAccountIds(token, http, timeoutMs);
+    if (disc.igUserId) {
+      igId = disc.igUserId;
+      discoveredIgUserId = disc.igUserId;
+    }
+  }
 
   if (!token || !igId) {
     return {
@@ -54,15 +133,14 @@ export async function fetchInstagram(config, secrets = {}, opts = {}) {
       label: 'Instagram',
       handle,
       url: 'https://www.instagram.com/',
-      error: 'Connect Meta Page Access Token & Instagram Business ID in Settings.',
+      error: token
+        ? 'No linked Instagram Business account found on this Meta token (link your IG Business account to your Facebook Page or enter IG User ID).'
+        : 'Add Meta Page Access Token in Settings & Vault (IG Business ID is auto-detected).',
       stats: { followers: 0, views: 0, reach: 0, likes: 0, comments: 0, posts: 0 },
       items: [],
       comments: [],
     };
   }
-
-  const http = opts.http || httpRequest;
-  const timeoutMs = safeNum(opts.timeoutMs || 4500);
 
   const [profRes, mediaRes] = await Promise.all([
     http(
@@ -187,6 +265,7 @@ export async function fetchInstagram(config, secrets = {}, opts = {}) {
     ok: true,
     label: 'Instagram',
     handle: `@${username}`,
+    discoveredIgUserId,
     url: `https://www.instagram.com/${encodeURIComponent(username)}/`,
     insightsMissingScope,
     insightsHint,
@@ -205,8 +284,22 @@ export async function fetchInstagram(config, secrets = {}, opts = {}) {
 
 export async function fetchFacebook(config, secrets = {}, opts = {}) {
   const token = String(secrets.META_PAGE_ACCESS_TOKEN || '').trim();
-  const pageId = String(config?.meta?.fbPageId || '').trim();
-  const fbPageUrl = String(config?.meta?.fbPageUrl || 'https://www.facebook.com/').trim();
+  const http = opts.http || httpRequest;
+  const timeoutMs = safeNum(opts.timeoutMs || 4500);
+  let pageId = String(config?.meta?.fbPageId || '').trim();
+  let discoveredFbPageId = '';
+  let fbPageUrl = String(config?.meta?.fbPageUrl || 'https://www.facebook.com/').trim();
+
+  if (token && !pageId) {
+    const disc = await discoverMetaAccountIds(token, http, timeoutMs);
+    if (disc.fbPageId) {
+      pageId = disc.fbPageId;
+      discoveredFbPageId = disc.fbPageId;
+      if (disc.fbPageUrl && fbPageUrl === 'https://www.facebook.com/') {
+        fbPageUrl = disc.fbPageUrl;
+      }
+    }
+  }
 
   if (!token || !pageId) {
     return {
@@ -215,15 +308,14 @@ export async function fetchFacebook(config, secrets = {}, opts = {}) {
       label: 'Facebook Page',
       handle: 'Facebook Page',
       url: fbPageUrl,
-      error: 'Connect Meta Page Access Token & Facebook Page ID in Settings.',
+      error: token
+        ? 'Could not auto-detect a Facebook Page on this Meta token (check pages_show_list scope or enter Page ID).'
+        : 'Add Meta Page Access Token in Settings & Vault (Facebook Page ID is auto-detected).',
       stats: { followers: 0, views: 0, likes: 0, comments: 0, posts: 0 },
       items: [],
       comments: [],
     };
   }
-
-  const http = opts.http || httpRequest;
-  const timeoutMs = safeNum(opts.timeoutMs || 4500);
 
   const [pageRes, reelsRes] = await Promise.all([
     http(
@@ -297,6 +389,7 @@ export async function fetchFacebook(config, secrets = {}, opts = {}) {
     ok: true,
     label: 'Facebook Page',
     handle: pageRes.json?.name || 'Facebook Page',
+    discoveredFbPageId,
     url: fbPageUrl,
     stats: {
       followers: safeNum(pageRes.json?.followers_count ?? pageRes.json?.fan_count),

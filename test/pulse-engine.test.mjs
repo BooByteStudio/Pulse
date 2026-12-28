@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createConfigStore, sanitizeConfig } from '../src/config-store.mjs';
 import { buildDemoSnapshot } from '../src/demo-data.mjs';
 import { httpRequest } from '../src/http-client.mjs';
-import { createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
+import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
 import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
 import {
   classifyAssetKind,
@@ -24,7 +24,7 @@ import { extractDistinctCaptionLine, fetchFacebook, fetchInstagram } from '../sr
 import { fetchPackages } from '../src/providers/packages.mjs';
 import { fetchTikTok } from '../src/providers/tiktok.mjs';
 import { fetchX } from '../src/providers/x.mjs';
-import { fetchYouTube, parseYouTubeChannelInput } from '../src/providers/youtube.mjs';
+import { fetchYouTube, parseYouTubeChannelInput, resolveYouTubeChannelId } from '../src/providers/youtube.mjs';
 import { createPulseServer } from '../src/server.mjs';
 import { buildVideoShowdown, computeTitleSimilarity, tokenizeTitle } from '../src/video-showdown.mjs';
 
@@ -166,6 +166,44 @@ test('sanitizeConfig validates URLs, clamps crawlerHitsPerAsset, and strips @ pr
   assert.deepEqual(cfg.github.prRepos, ['microsoft/winget-pkgs']);
   assert.equal(cfg.funnel.url, '');
   assert.equal(cfg.meta.fbPageUrl, 'https://www.facebook.com/acme');
+});
+
+test('sanitizeConfig accepts pasted full GitHub, npm, PyPI, and Docker URLs or install commands', () => {
+  const cfg = sanitizeConfig({
+    github: {
+      owner: 'https://github.com/sindresorhus/ky',
+      prRepos: ['https://github.com/microsoft/winget-pkgs/'],
+    },
+    packages: {
+      npm: ['https://www.npmjs.com/package/@types/node', 'npm install vite@5.2.0'],
+      pypi: ['https://pypi.org/project/fastapi/', 'pip install httpx>=0.27.0'],
+      docker: ['https://hub.docker.com/r/traefik/whoami', 'docker pull nginx:alpine'],
+    },
+  });
+  assert.equal(cfg.github.owner, 'sindresorhus');
+  assert.deepEqual(cfg.github.repos, ['ky']);
+  assert.deepEqual(cfg.github.prRepos, ['microsoft/winget-pkgs']);
+  assert.deepEqual(cfg.packages.npm, ['@types/node', 'vite']);
+  assert.deepEqual(cfg.packages.pypi, ['fastapi', 'httpx']);
+  assert.deepEqual(cfg.packages.docker, ['traefik/whoami', 'nginx']);
+});
+
+test('cold unconfigured startup makes zero outbound HTTP requests (zero phone-home)', async () => {
+  const dir = makeTempDir('boobyte-pulse-zero-net-');
+  try {
+    const store = createConfigStore(dir);
+    let outboundCount = 0;
+    const forbiddenHttp = async (url) => {
+      outboundCount += 1;
+      throw new Error(`Unexpected outbound request on cold start: ${url}`);
+    };
+    const snap = await collectSnapshot({ store, http: forbiddenHttp });
+    assert.equal(snap.ok, true);
+    assert.equal(snap.needsOnboarding, true);
+    assert.equal(outboundCount, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('github asset classification and Est. Human Installs filter checksums and baseline offset', () => {
@@ -310,8 +348,21 @@ test('fetchPackages aggregates npm, PyPI, and Docker Hub with partial error resi
 });
 
 test('fetchYouTube parses @handles, resolves channel IDs, supports Atom zero-key and Data API v3', async () => {
-  assert.deepEqual(parseYouTubeChannelInput('UC1234567890123456789012'), { channelId: 'UC1234567890123456789012', handle: '' });
-  assert.deepEqual(parseYouTubeChannelInput('https://www.youtube.com/@AcmeDev'), { channelId: '', handle: '@AcmeDev' });
+  assert.equal(parseYouTubeChannelInput('UC1234567890123456789012').channelId, 'UC1234567890123456789012');
+  assert.equal(parseYouTubeChannelInput('https://www.youtube.com/@AcmeDev/videos').handle, '@AcmeDev');
+  assert.equal(parseYouTubeChannelInput('https://www.youtube.com/c/LegacyDev').legacyPath, 'c/LegacyDev');
+
+  let sawSocsCookie = false;
+  const legacyResolved = await resolveYouTubeChannelId(
+    'https://www.youtube.com/c/LegacyDev',
+    '',
+    async (_url, opts) => {
+      if (String(opts?.headers?.Cookie || '').includes('SOCS=')) sawSocsCookie = true;
+      return { ok: true, status: 200, text: '{"externalId":"UC9999999999999999999999"}' };
+    }
+  );
+  assert.equal(sawSocsCookie, true);
+  assert.equal(legacyResolved.channelId, 'UC9999999999999999999999');
 
   const mockAtomHttp = async (url) => {
     if (url.includes('youtube.com/%40AcmeDev')) {
@@ -386,6 +437,49 @@ test('fetchInstagram extracts views/reach insights, skips slogan line 1, and sho
   assert.equal(live.stats.views, 119);
   assert.equal(live.stats.reach, 98);
   assert.equal(live.insightsMissingScope, false);
+});
+
+test('fetchInstagram and fetchFacebook auto-discover IG Business ID and Page ID from Meta token alone', async () => {
+  const mockAutoHttp = async (url) => {
+    if (url.includes('/v22.0/me?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          id: '555000111',
+          name: 'Auto Page',
+          category: 'Software',
+          link: 'https://www.facebook.com/autopage',
+          instagram_business_account: { id: '17841400999', username: 'auto_ig' },
+        },
+      };
+    }
+    if (url.includes('/17841400999?')) {
+      return { ok: true, status: 200, json: { username: 'auto_ig', followers_count: 150, media_count: 1 } };
+    }
+    if (url.includes('/17841400999/media')) {
+      return { ok: true, status: 200, json: { data: [] } };
+    }
+    if (url.includes('/555000111?')) {
+      return { ok: true, status: 200, json: { name: 'Auto Page', followers_count: 80 } };
+    }
+    if (url.includes('/555000111/video_reels')) {
+      return { ok: true, status: 200, json: { data: [] } };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const blankIdCfg = { meta: { igUserId: '', fbPageId: '' } };
+  const [ig, fb] = await Promise.all([
+    fetchInstagram(blankIdCfg, { META_PAGE_ACCESS_TOKEN: 'tok_auto' }, { http: mockAutoHttp }),
+    fetchFacebook(blankIdCfg, { META_PAGE_ACCESS_TOKEN: 'tok_auto' }, { http: mockAutoHttp }),
+  ]);
+  assert.equal(ig.ok, true);
+  assert.equal(ig.discoveredIgUserId, '17841400999');
+  assert.equal(ig.stats.followers, 150);
+  assert.equal(fb.ok, true);
+  assert.equal(fb.discoveredFbPageId, '555000111');
+  assert.equal(fb.stats.followers, 80);
 });
 
 test('fetchFacebook collects Page Reels and outside comments', async () => {

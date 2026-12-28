@@ -118,6 +118,13 @@ async function startServerWithFallback({ basePort, store, demoMode }) {
 }
 
 async function main() {
+  const [maj, min] = String(process.versions.node || '0.0.0').split('.').map((n) => Number(n) || 0);
+  if (maj < 20 || (maj === 20 && min < 11)) {
+    console.error(`BooByte Pulse requires Node.js 20.11 or newer (detected v${process.versions.node}).`);
+    console.error('Download Node.js LTS from https://nodejs.org/ and try again.');
+    process.exit(1);
+  }
+
   const args = parseArgs(process.argv.slice(2));
   if (args.version) {
     console.log(`boobyte-pulse v${PULSE_VERSION}`);
