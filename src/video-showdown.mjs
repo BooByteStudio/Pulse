@@ -43,6 +43,13 @@ export function computeTitleSimilarity(tokensA, tokensB) {
   };
 }
 
+function truncateTitle(str, maxLen = 86) {
+  const s = String(str || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen - 3).replace(/\s+\S*$/, '').trim();
+  return `${cut || s.slice(0, maxLen - 3)}...`;
+}
+
 function summarizeGroup(id, title, members, isPinned = false) {
   const byPlatform = {};
   let totalViews = 0;
@@ -90,7 +97,7 @@ function summarizeGroup(id, title, members, isPinned = false) {
 
   return {
     id,
-    title: String(title || top?.title || 'Cross-Platform Clip').slice(0, 86),
+    title: truncateTitle(title || top?.title || 'Cross-Platform Clip', 86),
     isPinned,
     platformCount: entries.length,
     totalViews,
@@ -193,6 +200,26 @@ export function buildVideoShowdown(platforms = {}, pinnedGroups = []) {
   }
 
   groups.sort((a, b) => (b.totalViews - a.totalViews) || (safeTime(b.latestPublishedAt) - safeTime(a.latestPublishedAt)));
+
+  // Disambiguate any identical fallback titles by appending short date
+  const titleCounts = new Map();
+  for (const g of groups) {
+    const k = g.title.toLowerCase();
+    titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
+  }
+  const seenTitleIndex = new Map();
+  for (const g of groups) {
+    const k = g.title.toLowerCase();
+    if ((titleCounts.get(k) || 0) > 1) {
+      const n = (seenTitleIndex.get(k) || 0) + 1;
+      seenTitleIndex.set(k, n);
+      const ms = safeTime(g.latestPublishedAt);
+      const dateTag = ms > 0
+        ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+        : `#${n}`;
+      g.title = truncateTitle(`${g.title} (${dateTag})`, 92);
+    }
+  }
 
   const winCounts = {};
   for (const g of groups) {

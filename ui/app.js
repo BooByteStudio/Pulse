@@ -79,6 +79,11 @@ function fmtDelta(n, suffix = '') {
   return { text: `${sign}${fmtInt(num)}${suffix}`, cls: num > 0 ? 'delta-up' : 'delta-flat' };
 }
 
+function fmtPlural(n, singular, plural = `${singular}s`) {
+  const num = Number(n);
+  return `${fmtInt(num)} ${Math.abs(num) === 1 ? singular : plural}`;
+}
+
 function fmtRelativeTime(iso) {
   if (!iso) return '-';
   const ms = Date.parse(iso);
@@ -293,7 +298,7 @@ function renderShowdown(snap) {
         el('span', { class: 'showdown-title', title: row.title, text: row.title }),
         el('div', {
           class: 'showdown-sub',
-          text: `${row.platformCount} platforms | ${fmtInt(row.totalLikes)} likes | ${fmtInt(row.totalComments)} comments | ${fmtRelativeTime(row.latestPublishedAt)}`,
+          text: `${fmtPlural(row.platformCount, 'platform')} | ${fmtPlural(row.totalLikes, 'like')} | ${fmtPlural(row.totalComments, 'comment')} | ${fmtRelativeTime(row.latestPublishedAt)}`,
         })
       ),
       ...plats.map((p) => {
@@ -713,7 +718,13 @@ function renderInbox(snap) {
       )
     );
 
-    card.appendChild(el('div', { class: 'comment-text', text: c.text || '' }));
+    const cleanCommentText = String(c.text || '').trim();
+    card.appendChild(
+      el('div', {
+        class: cleanCommentText ? 'comment-text' : 'comment-text field-hint',
+        text: cleanCommentText || '(Emoji, sticker, or empty comment)',
+      })
+    );
 
     if (c.postTitle) {
       card.appendChild(
@@ -1032,20 +1043,45 @@ function renderFlexCanvas() {
     });
   }
   if (state.flex.showStars) {
-    tiles.push({
-      label: 'GITHUB STARS',
-      value: fmtInt(t.githubStars),
-      sub: `${fmtInt(t.followers)} total followers`,
-      accent: '#FFB020',
-    });
+    if (Number(t.githubStars || 0) > 0) {
+      tiles.push({
+        label: 'GITHUB STARS',
+        value: fmtInt(t.githubStars),
+        sub: `${fmtInt(t.followers)} total followers`,
+        accent: '#FFB020',
+      });
+    } else {
+      const igReach = Number(snap.platforms?.instagram?.stats?.reach || 0);
+      tiles.push({
+        label: 'AUDIENCE & ENGAGEMENT',
+        value: fmtInt(t.followers),
+        sub: igReach > 0 ? `${fmtInt(igReach)} IG reach | ${fmtInt(t.likes)} likes` : `${fmtInt(t.likes)} likes | ${fmtInt(t.comments)} comments`,
+        accent: '#FFB020',
+      });
+    }
   }
   if (state.flex.showPackages) {
-    tiles.push({
-      label: 'PACKAGE DOWNLOADS (30D)',
-      value: fmtInt(t.packageMonthlyDownloads),
-      sub: `${fmtInt(snap.packages?.stats?.totalDockerPulls || 0)} Docker pulls`,
-      accent: '#4D9BFF',
-    });
+    if (snap.packages?.configured || Number(t.packageMonthlyDownloads || 0) > 0) {
+      tiles.push({
+        label: 'PACKAGE DOWNLOADS (30D)',
+        value: fmtInt(t.packageMonthlyDownloads),
+        sub: `${fmtInt(snap.packages?.stats?.totalDockerPulls || 0)} Docker pulls`,
+        accent: '#4D9BFF',
+      });
+    } else {
+      const topPlat = snap.showdown?.topPlatform;
+      const topMeta = topPlat?.platform ? PLATFORM_META[topPlat.platform] : null;
+      const connectedCount = ['youtube', 'instagram', 'facebook', 'tiktok', 'x', 'github']
+        .filter((k) => snap.platforms?.[k]?.ok).length;
+      tiles.push({
+        label: topMeta ? 'TOP VIDEO PLATFORM' : 'ACTIVE PLATFORMS',
+        value: topMeta ? topMeta.label : String(connectedCount),
+        sub: topMeta
+          ? `${fmtPlural(topPlat.wins, 'showdown win')} | ${fmtInt(snap.showdown.totalMatchedClips)} clips`
+          : `${fmtInt(snap.platforms?.github?.stats?.totalReleases || 0)} GitHub releases tracked`,
+        accent: '#4D9BFF',
+      });
+    }
   }
   if (state.flex.showRevenue && snap.funnel?.configured) {
     tiles.push({
@@ -1291,10 +1327,17 @@ function renderFlexCanvas() {
   }
 }
 
+let flexInitialized = false;
 function openFlexModal() {
   if (!state.snapshot) return;
   if (!state.flex.subtitle) {
     state.flex.subtitle = state.snapshot.brandName || 'My Studio';
+  }
+  if (!flexInitialized) {
+    flexInitialized = true;
+    const hasPkgs = Boolean(state.snapshot.packages?.configured || Number(state.snapshot.totals?.packageMonthlyDownloads || 0) > 0);
+    const hasShowdown = Boolean(state.snapshot.showdown?.topPlatform?.platform);
+    state.flex.showPackages = hasPkgs || hasShowdown;
   }
   $('flexHeadline').value = state.flex.headline;
   $('flexSubtitle').value = state.flex.subtitle;

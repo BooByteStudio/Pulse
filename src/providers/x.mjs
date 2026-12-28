@@ -4,6 +4,22 @@
  */
 import { httpRequest, safeNum } from '../http-client.mjs';
 
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+function truncateClean(str, maxLen = 84) {
+  const s = String(str || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen - 3).replace(/\s+\S*$/, '').trim();
+  return `${cut || s.slice(0, maxLen - 3)}...`;
+}
+
 let cachedXToken = { token: '', expiresAt: 0, keyHash: '' };
 let refreshInFlight = null;
 
@@ -138,7 +154,7 @@ export async function fetchX(config, secrets = {}, opts = {}) {
       uid: `x:${t.id}`,
       id: String(t.id),
       platform: 'x',
-      title: String(t.text || 'X Post').replace(/\s+/g, ' ').trim().slice(0, 82),
+      title: truncateClean(decodeHtmlEntities(t.text || 'X Post'), 84),
       url: `https://x.com/${encodeURIComponent(username)}/status/${encodeURIComponent(t.id)}`,
       publishedAt: t.created_at || '',
       views,
@@ -165,7 +181,7 @@ export async function fetchX(config, secrets = {}, opts = {}) {
       platformLabel: 'X',
       author: `@${authorHandle}`,
       isOwner,
-      text: String(m.text || ''),
+      text: decodeHtmlEntities(m.text || ''),
       createdAt: m.created_at || '',
       postTitle: `Mention on X (@${authorHandle})`,
       postUrl: `https://x.com/${encodeURIComponent(authorHandle)}/status/${encodeURIComponent(m.id)}`,

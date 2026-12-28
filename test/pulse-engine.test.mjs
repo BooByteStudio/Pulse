@@ -420,7 +420,7 @@ test('fetchX refreshes expired OAuth2 token and persists rotated token', async (
       return { ok: true, status: 200, json: { data: { id: '501', username: 'acmedev', public_metrics: { followers_count: 333 } } } };
     }
     if (url.includes('/tweets?')) {
-      return { ok: true, status: 200, json: { data: [{ id: '9001', text: 'Shipping v1', public_metrics: { impression_count: 880, like_count: 22, reply_count: 2 } }] } };
+      return { ok: true, status: 200, json: { data: [{ id: '9001', text: 'Shipping v1 &amp; OLED cards', public_metrics: { impression_count: 880, like_count: 22, reply_count: 2 } }] } };
     }
     if (url.includes('/mentions?')) {
       return { ok: true, status: 200, json: { data: [], includes: { users: [] } } };
@@ -435,6 +435,7 @@ test('fetchX refreshes expired OAuth2 token and persists rotated token', async (
   );
   assert.equal(res.ok, true);
   assert.equal(res.stats.views, 880);
+  assert.equal(res.items[0].title, 'Shipping v1 & OLED cards');
   assert.equal(persisted.X_OAUTH2_ACCESS_TOKEN, 'x_new_access');
   assert.equal(persisted.X_OAUTH2_REFRESH_TOKEN, 'x_new_refresh');
 });
