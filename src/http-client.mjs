@@ -1,7 +1,4 @@
-/**
- * BooByte Pulse - Zero-Dependency Hardened HTTP Client
- * Strict timeouts, max body cap, bounded redirects, and safe URL validation.
- */
+// Bounded HTTP(S) client with response size caps and cross-origin redirect credential stripping.
 import http from 'node:http';
 import https from 'node:https';
 
@@ -21,6 +18,18 @@ export function safeNum(val) {
 export function safeTime(iso) {
   const t = Date.parse(iso || '');
   return Number.isFinite(t) ? t : 0;
+}
+
+function stripSensitiveHeadersForCrossOrigin(headers = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (lower === 'authorization' || lower === 'cookie' || lower === 'proxy-authorization') {
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
 }
 
 export function httpRequest(
@@ -80,15 +89,22 @@ export function httpRequest(
           _hops < MAX_REDIRECTS
         ) {
           res.resume();
-          const nextUrl = new URL(loc, parsed).href;
-          if (!safeUrl(nextUrl)) {
+          let nextParsed;
+          try {
+            nextParsed = new URL(loc, parsed);
+          } catch {
+            return finish(new Error('Invalid redirect Location header'));
+          }
+          if (!safeUrl(nextParsed.href)) {
             return finish(new Error('Blocked redirect to non-HTTP(S) protocol'));
           }
-          const nextMethod = status === 303 ? 'GET' : method;
-          const nextBody = status === 303 ? null : body;
-          return httpRequest(nextUrl, {
+          const sameOrigin = nextParsed.origin === parsed.origin;
+          const nextHeaders = sameOrigin ? headers : stripSensitiveHeadersForCrossOrigin(headers);
+          const nextMethod = status === 303 || (!sameOrigin && method !== 'GET' && method !== 'HEAD') ? 'GET' : method;
+          const nextBody = nextMethod === 'GET' ? null : body;
+          return httpRequest(nextParsed.href, {
             method: nextMethod,
-            headers,
+            headers: nextHeaders,
             body: nextBody,
             timeoutMs,
             followRedirects,
@@ -116,7 +132,7 @@ export function httpRequest(
           try {
             json = JSON.parse(text);
           } catch {
-            // Non-JSON response
+            // Non-JSON body
           }
           finish(null, {
             status,

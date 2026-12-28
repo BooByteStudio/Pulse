@@ -1,6 +1,4 @@
-/**
- * BooByte Pulse - Pure #000000 OLED Cockpit & Flex Card Studio (Zero Dependencies, Strict CSP)
- */
+// Frontend UI controller and HTML5 Canvas Flex Card exporter (zero external dependencies, strict CSP).
 
 const PLATFORM_META = {
   youtube: { label: 'YouTube', short: 'YT', pill: 'pill-yt', color: '#FF4D5E' },
@@ -42,7 +40,7 @@ const state = {
   flex: {
     format: 'landscape',
     accent: 'cyan',
-    headline: 'Build-in-Public Telemetry',
+    headline: 'Launch & Growth Snapshot',
     subtitle: '',
     showViews: true,
     showInstalls: true,
@@ -138,9 +136,14 @@ function showToast(message, isError = false) {
 }
 
 async function apiJson(url, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const isMutating = method === 'POST' || method === 'PUT' || method === 'DELETE';
+  const baseHeaders = isMutating
+    ? { 'Content-Type': 'application/json', 'X-Pulse-Request': '1' }
+    : {};
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
+    headers: { ...baseHeaders, ...(options.headers || {}) },
   });
   const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if (!res.ok && data.ok !== false) {
@@ -156,7 +159,7 @@ async function apiJson(url, options = {}) {
 function renderHeaderAndBanner(snap) {
   const brand = snap.brandName || 'BooByte Pulse';
   $('brandTitle').textContent = brand;
-  $('brandTagline').textContent = snap.brandTagline || 'Local-first open-source analytics cockpit (127.0.0.1)';
+  $('brandTagline').textContent = snap.brandTagline || 'Local-first release & channel stats (127.0.0.1)';
   $('versionPill').textContent = `v${snap.version || '1.0.0'}`;
   $('footerVersion').textContent = `v${snap.version || '1.0.0'}`;
   document.title = `${brand} | BooByte Pulse`;
@@ -178,7 +181,7 @@ function renderHeaderAndBanner(snap) {
   const btnConnectDemo = $('btnConnectFromDemo');
   if (snap.demoMode) {
     banner.classList.add('is-demo');
-    $('statusText').textContent = 'Viewing Live Demo Mode (@IndieForgeDev). Click Connect Your Accounts to swap in your real GitHub, YouTube, and package stats in 10 seconds.';
+    $('statusText').textContent = 'Viewing Demo Mode (@northwind_dev). Click Connect Your Accounts to load your own GitHub, YouTube, and package stats in 10 seconds.';
     btnConnectDemo.classList.remove('hidden');
   } else {
     btnConnectDemo.classList.add('hidden');
@@ -379,7 +382,7 @@ function renderReleasesAndPackages(snap) {
     } else {
       const s = gh.stats || {};
       const hd = gh.historyDeltas || {};
-      const formulaTip = `Est. Human Installs = Installer assets (.exe/.msi/.apk/.dmg/.AppImage/.deb/.rpm/.zip) minus ${s.crawlerHitsPerAsset ?? 3} CI/mirror crawler hits per installer asset, excluding SHA256/manifest files.`;
+      const formulaTip = `GitHub REST API exposes raw per-asset download counts only. Est. Human Installs excludes checksums/manifests/blockmaps and subtracts a configurable baseline offset (${s.crawlerHitsPerAsset ?? 3} per installer asset, adjustable 0 to 20 in Settings).`;
 
       const strip = el(
         'div',
@@ -394,7 +397,7 @@ function renderReleasesAndPackages(snap) {
             el('span', { class: 'help-badge', title: formulaTip, text: '?' })
           ),
           el('div', { class: 'mini-metric-val', text: fmtInt(s.estHumanInstalls) }),
-          el('div', { class: 'mini-metric-sub', text: `Discount: ${s.crawlerHitsPerAsset ?? 3} bot hits/asset` })
+          el('div', { class: 'mini-metric-sub', text: `Offset: -${s.crawlerHitsPerAsset ?? 3} per installer asset` })
         ),
         el(
           'div',
@@ -1020,11 +1023,12 @@ function renderFlexCanvas() {
   const headlineY = isSquare ? pulseY + 78 : pulseY + 66;
   ctx.fillStyle = '#F5F8FD';
   ctx.font = isSquare ? '800 46px "Segoe UI", -apple-system, sans-serif' : '800 40px "Segoe UI", -apple-system, sans-serif';
-  ctx.fillText(fitText(ctx, state.flex.headline || 'Build-in-Public Telemetry', W - pad * 2), pad, headlineY);
+  ctx.fillText(fitText(ctx, state.flex.headline || 'Launch & Growth Snapshot', W - pad * 2), pad, headlineY);
 
   // Assemble chosen stat tiles
   const t = snap.totals || {};
   const d = snap.deltas || {};
+  const crawlerOffset = snap.platforms?.github?.stats?.crawlerHitsPerAsset ?? 3;
   const tiles = [];
   if (state.flex.showViews) {
     tiles.push({
@@ -1038,7 +1042,7 @@ function renderFlexCanvas() {
     tiles.push({
       label: 'EST. HUMAN INSTALLS',
       value: fmtInt(t.githubHumanInstalls),
-      sub: `${fmtInt(t.githubDownloads)} raw GH | bot hits filtered`,
+      sub: `${fmtInt(t.githubDownloads)} raw GH | installers only (-${crawlerOffset}/asset)`,
       accent: '#22E58A',
     });
   }
@@ -1096,7 +1100,7 @@ function renderFlexCanvas() {
     tiles.push({
       label: 'TOTAL TRACKED VIEWS',
       value: fmtInt(t.views),
-      sub: 'Local-first indie telemetry',
+      sub: 'Local-first release & channel stats',
       accent: theme.primary,
     });
   }
@@ -1244,7 +1248,7 @@ function renderFlexCanvas() {
 
     ctx.fillStyle = theme.primary;
     ctx.font = '700 14px "Segoe UI", -apple-system, sans-serif';
-    ctx.fillText('TOP GITHUB RELEASES (BOT-FILTERED INSTALLS)', pad + 20, afterGridY + 28);
+    ctx.fillText('TOP GITHUB RELEASES (INSTALLERS ONLY)', pad + 20, afterGridY + 28);
 
     const ghOwner = snap.platforms?.github?.owner || '';
     if (ghOwner) {
@@ -1316,7 +1320,7 @@ function renderFlexCanvas() {
   // Footer
   ctx.fillStyle = '#60738C';
   ctx.font = '600 16px Consolas, monospace';
-  ctx.fillText('LOCAL-FIRST TELEMETRY | ZERO CLOUD TRACKERS', pad, footerY);
+  ctx.fillText('LOCAL-FIRST STATS | ZERO CLOUD TRACKERS', pad, footerY);
 
   if (state.flex.showWatermark) {
     ctx.textAlign = 'right';
@@ -1464,7 +1468,7 @@ async function loadSnapshot(force = false) {
     if (snap.ok) {
       renderAll(snap);
     } else {
-      showToast(snap.error || 'Failed to fetch telemetry.', true);
+      showToast(snap.error || 'Failed to fetch snapshot.', true);
     }
   } finally {
     if (reqId === snapshotReqSeq) {
@@ -1481,7 +1485,7 @@ async function setDemoMode(enabled) {
   });
   if (res.ok && res.snapshot) {
     renderAll(res.snapshot);
-    showToast(enabled ? 'Live Demo Mode active.' : 'Switched back to your local cockpit.');
+    showToast(enabled ? 'Demo Mode active.' : 'Switched back to your live dashboard.');
   }
 }
 
@@ -1500,7 +1504,26 @@ function wireEvents() {
     }
   });
 
+  let quitArmed = false;
+  let quitArmTimer = null;
+  const resetQuitBtn = () => {
+    quitArmed = false;
+    const qb = $('btnQuit');
+    qb.textContent = 'Quit';
+    qb.classList.remove('btn-quit-armed');
+  };
   $('btnQuit').addEventListener('click', async () => {
+    if (!quitArmed) {
+      quitArmed = true;
+      const qb = $('btnQuit');
+      qb.textContent = 'Confirm Quit?';
+      qb.classList.add('btn-quit-armed');
+      clearTimeout(quitArmTimer);
+      quitArmTimer = setTimeout(resetQuitBtn, 3500);
+      return;
+    }
+    clearTimeout(quitArmTimer);
+    resetQuitBtn();
     await apiJson('/api/shutdown', { method: 'POST', body: '{}' });
     showToast('BooByte Pulse server stopped. You can close this tab.');
   });
@@ -1566,7 +1589,7 @@ function wireEvents() {
         state.config = res.config;
         state.onboardingDismissed = true;
         $('onboardingModal').classList.add('hidden');
-        showToast('Sources saved! Fetching live telemetry...');
+        showToast('Sources saved. Fetching live stats...');
         await loadSnapshot(true);
       } else {
         showToast(res.error || 'Could not save config.', true);
@@ -1575,7 +1598,7 @@ function wireEvents() {
       onboardingSaving = false;
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Launch My Cockpit';
+        submitBtn.textContent = 'Save & Open Dashboard';
       }
     }
   });
@@ -1677,7 +1700,7 @@ function wireEvents() {
       const nextConfig = {
         ...(state.config || {}),
         brandName: $('cfgBrandName').value.trim() || 'My Studio',
-        brandTagline: $('cfgBrandTagline').value.trim() || 'Local-first indie analytics',
+        brandTagline: $('cfgBrandTagline').value.trim() || 'Local-first release & channel stats',
         github: {
           owner: $('cfgGithubOwner').value.trim().replace(/^@+/, ''),
           repos: parseCsvList($('cfgGithubRepos').value),
@@ -1745,7 +1768,17 @@ function wireEvents() {
     }
   });
 
-  // Escape closes any open modal
+  // Backdrop click closes open modal
+  for (const modalId of ['flexModal', 'settingsModal', 'onboardingModal']) {
+    const modalEl = $(modalId);
+    modalEl.addEventListener('click', (ev) => {
+      if (ev.target !== modalEl) return;
+      if (modalId === 'onboardingModal') state.onboardingDismissed = true;
+      modalEl.classList.add('hidden');
+    });
+  }
+
+  // Escape closes modals; single-key shortcuts work on dashboard when no input or modal is active
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') {
       $('flexModal').classList.add('hidden');
@@ -1754,6 +1787,39 @@ function wireEvents() {
         state.onboardingDismissed = true;
         $('onboardingModal').classList.add('hidden');
       }
+      return;
+    }
+
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const active = document.activeElement;
+    if (
+      active &&
+      (active.tagName === 'INPUT' ||
+        active.tagName === 'TEXTAREA' ||
+        active.tagName === 'SELECT' ||
+        active.isContentEditable)
+    ) {
+      return;
+    }
+    const anyModalOpen =
+      !$('flexModal').classList.contains('hidden') ||
+      !$('settingsModal').classList.contains('hidden') ||
+      !$('onboardingModal').classList.contains('hidden');
+    if (anyModalOpen) return;
+
+    const k = String(ev.key || '').toLowerCase();
+    if (k === 'r') {
+      ev.preventDefault();
+      loadSnapshot(true);
+    } else if (k === 'f') {
+      ev.preventDefault();
+      openFlexModal();
+    } else if (k === 's') {
+      ev.preventDefault();
+      openSettingsModal();
+    } else if (k === 'd') {
+      ev.preventDefault();
+      setDemoMode(!state.demoMode);
     }
   });
 }

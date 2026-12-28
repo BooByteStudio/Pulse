@@ -1,8 +1,4 @@
-/**
- * BooByte Pulse - Official GitHub Releases, Repo Engagement & PR Telemetry Provider
- * Supports auto-discovery of non-fork public repos, installer-only filtering,
- * crawler-adjusted Est. Human Installs, ETag 304 + disk cache, and 403 rate-limit fallback.
- */
+// GitHub REST API v3 provider for public releases, asset classification, PR status, and ETag caching.
 import fs from 'node:fs';
 import path from 'node:path';
 import { httpRequest, safeNum, safeTime } from '../http-client.mjs';

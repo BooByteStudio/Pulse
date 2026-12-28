@@ -1,8 +1,35 @@
-/**
- * BooByte Pulse - Official Meta Graph API v22.0 Provider (Instagram Business + Facebook Page)
- * Includes Reel views & reach insights (fast 1-item permission probe) and 1-click official replies.
- */
+// Meta Graph API v22.0 provider for Instagram Business and Facebook Page Reels.
 import { httpRequest, safeNum } from '../http-client.mjs';
+
+function truncateCaption(str, maxLen = 84) {
+  const s = String(str || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen - 3).replace(/\s+\S*$/, '').trim();
+  return `${cut || s.slice(0, maxLen - 3)}...`;
+}
+
+export function extractDistinctCaptionLine(rawCaption, config = {}, fallback = 'Reel') {
+  const lines = String(rawCaption || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return fallback;
+
+  const brand = String(config?.brandName || '').trim().toLowerCase();
+  const tagline = String(config?.brandTagline || '').trim().toLowerCase();
+
+  const isBoilerplate = (line) => {
+    const low = line.toLowerCase().replace(/^meet\s+/i, '').trim();
+    if (/^(#[a-z0-9_]+\s*)+$/i.test(low)) return true;
+    if (tagline && (low === tagline || low.startsWith(tagline))) return true;
+    if (brand && low === brand) return true;
+    return false;
+  };
+
+  const distinct = lines.find((l) => !isBoilerplate(l) && l.length >= 6);
+  const chosen = distinct || lines.find((l) => !/^(#[a-z0-9_]+\s*)+$/i.test(l)) || lines[0];
+  return truncateCaption(chosen, 84);
+}
 
 function extractInsightMetric(insightsJson, names) {
   const rows = Array.isArray(insightsJson?.data) ? insightsJson.data : [];
@@ -114,7 +141,7 @@ export async function fetchInstagram(config, secrets = {}, opts = {}) {
     totalReach += ins.reach;
     totalLikes += likes;
     totalComments += cCount;
-    const shortTitle = String(m.caption || 'Instagram Reel').split(/\r?\n/)[0].slice(0, 82);
+    const shortTitle = extractDistinctCaptionLine(m.caption, config, 'Instagram Reel');
     items.push({
       uid: `instagram:${m.id}`,
       id: m.id,
@@ -233,7 +260,7 @@ export async function fetchFacebook(config, secrets = {}, opts = {}) {
     const fullUrl = r.permalink_url
       ? (r.permalink_url.startsWith('http') ? r.permalink_url : `https://www.facebook.com${r.permalink_url}`)
       : `https://www.facebook.com/reel/${r.id}`;
-    const shortTitle = String(r.description || `Facebook Reel ${r.id}`).split(/\r?\n/)[0].slice(0, 82);
+    const shortTitle = extractDistinctCaptionLine(r.description, config, `Facebook Reel ${r.id}`);
     items.push({
       uid: `facebook:${r.id}`,
       id: r.id,

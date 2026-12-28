@@ -1,7 +1,4 @@
-/**
- * BooByte Pulse - Cross-Platform Config Store & Encrypted Local Credential Vault
- * Zero external dependencies. Never prints or returns raw secret values via API.
- */
+// Cross-platform config store and local credential vault (AES-256-GCM + Windows DPAPI key wrapping).
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -44,7 +41,7 @@ export function createDefaultConfig() {
   return {
     schemaVersion: 1,
     brandName: 'My Studio',
-    brandTagline: 'Local-first indie analytics',
+    brandTagline: 'Local-first release & channel stats',
     github: {
       owner: '',
       repos: [],
@@ -200,7 +197,7 @@ function lockFilePermissions(filePath) {
       fs.chmodSync(filePath, 0o600);
     }
   } catch {
-    // Non-fatal if restricted environment blocks icacls/chmod
+    // Non-fatal in restricted sandboxes where icacls/chmod is unavailable
   }
 }
 
@@ -212,6 +209,52 @@ function writeFileAtomic(filePath, content, { lockPerms = false } = {}) {
   if (lockPerms) lockFilePermissions(filePath);
 }
 
+// Passes key material strictly over stdin/stdout so process command lines never contain secrets.
+function dpapiProtectWin32(rawKeyBuf) {
+  if (process.platform !== 'win32' || process.env.BOOBYTE_PULSE_DISABLE_DPAPI === '1') return null;
+  try {
+    const psScript = [
+      'Add-Type -AssemblyName System.Security',
+      '$b64 = [Console]::In.ReadLine().Trim()',
+      '$raw = [Convert]::FromBase64String($b64)',
+      '$enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
+      '[Console]::Out.Write([Convert]::ToBase64String($enc))',
+    ].join('; ');
+    const out = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { input: `${rawKeyBuf.toString('base64')}\n`, encoding: 'utf8', timeout: 6000, windowsHide: true }
+    ).trim();
+    return out ? `dpapi:${out}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function dpapiUnprotectWin32(dpapiPayload) {
+  if (process.platform !== 'win32') return null;
+  const b64 = String(dpapiPayload || '').replace(/^dpapi:/, '').trim();
+  if (!b64) return null;
+  try {
+    const psScript = [
+      'Add-Type -AssemblyName System.Security',
+      '$b64 = [Console]::In.ReadLine().Trim()',
+      '$enc = [Convert]::FromBase64String($b64)',
+      '$raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
+      '[Console]::Out.Write([Convert]::ToBase64String($raw))',
+    ].join('; ');
+    const out = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { input: `${b64}\n`, encoding: 'utf8', timeout: 6000, windowsHide: true }
+    ).trim();
+    const buf = Buffer.from(out, 'base64');
+    return buf.length === 32 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createConfigStore(dataDir = resolveDefaultDataDir()) {
   const rootDir = path.resolve(dataDir);
   const configPath = path.join(rootDir, 'pulse.config.json');
@@ -221,17 +264,44 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
   const githubCachePath = path.join(rootDir, 'github-cache.json');
   const snapshotCachePath = path.join(rootDir, 'snapshot-cache.json');
 
+  let cachedMasterKey = null;
+
+  function persistKeyToDisk(keyBuf) {
+    const wrapped = dpapiProtectWin32(keyBuf);
+    const payload = wrapped ? `${wrapped}\n` : `${keyBuf.toString('hex')}\n`;
+    writeFileAtomic(keyPath, payload, { lockPerms: true });
+  }
+
   function getOrCreateMasterKey() {
+    if (cachedMasterKey) return cachedMasterKey;
     fs.mkdirSync(rootDir, { recursive: true });
+
     if (fs.existsSync(keyPath)) {
-      const hex = fs.readFileSync(keyPath, 'utf8').trim();
-      if (/^[0-9a-f]{64}$/i.test(hex)) {
-        return Buffer.from(hex, 'hex');
+      const stored = fs.readFileSync(keyPath, 'utf8').trim();
+      if (stored.startsWith('dpapi:')) {
+        const unwrapped = dpapiUnprotectWin32(stored);
+        if (unwrapped) {
+          cachedMasterKey = unwrapped;
+          return cachedMasterKey;
+        }
+      } else if (/^[0-9a-f]{64}$/i.test(stored)) {
+        const rawBuf = Buffer.from(stored, 'hex');
+        // Transparently upgrade legacy plaintext hex key to DPAPI on Windows
+        if (process.platform === 'win32' && process.env.BOOBYTE_PULSE_DISABLE_DPAPI !== '1') {
+          const wrapped = dpapiProtectWin32(rawBuf);
+          if (wrapped) {
+            writeFileAtomic(keyPath, `${wrapped}\n`, { lockPerms: true });
+          }
+        }
+        cachedMasterKey = rawBuf;
+        return cachedMasterKey;
       }
     }
-    const key = crypto.randomBytes(32);
-    writeFileAtomic(keyPath, key.toString('hex') + '\n', { lockPerms: true });
-    return key;
+
+    const freshKey = crypto.randomBytes(32);
+    persistKeyToDisk(freshKey);
+    cachedMasterKey = freshKey;
+    return cachedMasterKey;
   }
 
   function loadConfig() {
@@ -335,6 +405,7 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
     rootDir,
     configPath,
     vaultPath,
+    keyPath,
     statePath,
     githubCachePath,
     snapshotCachePath,

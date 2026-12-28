@@ -1,7 +1,4 @@
-/**
- * BooByte Pulse - Main Local-First Parallel Aggregator, SWR Cache & Reply Router
- * Pure Node.js ESM, zero external dependencies, 100% official APIs only.
- */
+// Parallel provider aggregator, 14-day history state store, SWR snapshot cache, and reply router.
 import fs from 'node:fs';
 import path from 'node:path';
 import { httpRequest, safeNum, safeTime, withSourceTimeout } from './http-client.mjs';
@@ -311,7 +308,7 @@ export async function collectSnapshot({
     demoMode: false,
     version: PULSE_VERSION,
     brandName: config?.brandName || 'My Studio',
-    brandTagline: config?.brandTagline || 'Local-first indie analytics',
+    brandTagline: config?.brandTagline || 'Local-first release & channel stats',
     needsOnboarding: store ? !store.hasAnySourceConfigured(config) && !config?.ui?.onboardingCompleted : false,
     checkedAt: new Date().toISOString(),
     hasBaseline: Boolean(prevState),

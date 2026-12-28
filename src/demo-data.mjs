@@ -1,8 +1,4 @@
-/**
- * BooByte Pulse - Rich Realistic Demo Snapshot (--demo / 1-click Demo Mode)
- * Lets developers and creators explore every panel, Video Showdown, and Flex Card
- * in 1 second before connecting their own handles. Zero real PII.
- */
+// Sample snapshot used by `--demo` and the interactive Demo Mode toggle.
 import { buildVideoShowdown } from './video-showdown.mjs';
 
 export function buildDemoSnapshot(version = '1.0.0') {
@@ -12,16 +8,16 @@ export function buildDemoSnapshot(version = '1.0.0') {
   const youtube = {
     ok: true,
     apiMode: 'data_api_v3',
-    channelId: 'UCdemoIndieForge0001',
+    channelId: 'UCdemoNorthwind0001',
     label: 'YouTube',
-    handle: '@IndieForgeDev',
+    handle: '@northwind_dev',
     url: 'https://studio.youtube.com',
     heldUrl: 'https://studio.youtube.com',
     stats: { followers: 1840, subscribersKnown: true, posts: 12, views: 28450, likes: 1620, comments: 84 },
     items: [
-      { uid: 'youtube:demo1', id: 'demo1', platform: 'youtube', title: 'Zero Cloud! Local-First Rust Audio Sync Running at 0.2ms on OLED', url: 'https://youtube.com', publishedAt: hAgo(6), views: 14200, likes: 840, comments: 42, extra: 'SHORT' },
-      { uid: 'youtube:demo2', id: 'demo2', platform: 'youtube', title: 'Why I Replaced $79/mo SaaS Analytics With a 0-Dependency Node Tool', url: 'https://youtube.com', publishedAt: hAgo(32), views: 9150, likes: 520, comments: 29, extra: '16:9' },
-      { uid: 'youtube:demo3', id: 'demo3', platform: 'youtube', title: 'Shipping Signed Windows + Android Releases Automatically in 90 Seconds', url: 'https://youtube.com', publishedAt: hAgo(80), views: 5100, likes: 260, comments: 13, extra: 'SHORT' },
+      { uid: 'youtube:demo1', id: 'demo1', platform: 'youtube', title: 'Diffing Two 4GB SQLite Files in 180ms Without Temp Tables', url: 'https://youtube.com', publishedAt: hAgo(6), views: 14200, likes: 840, comments: 42, extra: 'SHORT' },
+      { uid: 'youtube:demo2', id: 'demo2', platform: 'youtube', title: 'Peer-to-Peer LAN File Transfer Over WebRTC Data Channels', url: 'https://youtube.com', publishedAt: hAgo(32), views: 9150, likes: 520, comments: 29, extra: '16:9' },
+      { uid: 'youtube:demo3', id: 'demo3', platform: 'youtube', title: 'Automating Code-Signed Windows and macOS Builds in GitHub Actions', url: 'https://youtube.com', publishedAt: hAgo(80), views: 5100, likes: 260, comments: 13, extra: 'SHORT' },
     ],
     comments: [
       {
@@ -29,12 +25,12 @@ export function buildDemoSnapshot(version = '1.0.0') {
         id: 'c-demo-1',
         platform: 'youtube',
         platformLabel: 'YouTube',
-        author: '@dev_marcus',
+        author: '@m_kowalski',
         isOwner: false,
         isNew: true,
-        text: 'Finally someone filters GitHub CI crawler hits out of release download counts. Starring right now!',
+        text: 'Tested sqlite-diff against a live WAL database with an active reader and it handled the lock cleanly. Does --json stream row-by-row or buffer in memory?',
         createdAt: hAgo(2),
-        postTitle: 'Why I Replaced $79/mo SaaS Analytics With a 0-Dependency Node Tool',
+        postTitle: 'Diffing Two 4GB SQLite Files in 180ms Without Temp Tables',
         postUrl: 'https://youtube.com',
         canReplyDirect: false,
         replies: [],
@@ -45,15 +41,15 @@ export function buildDemoSnapshot(version = '1.0.0') {
   const instagram = {
     ok: true,
     label: 'Instagram',
-    handle: '@indieforgedev',
+    handle: '@northwind_dev',
     url: 'https://www.instagram.com/',
     insightsMissingScope: false,
     insightsHint: '',
     stats: { followers: 920, posts: 14, views: 19600, reach: 16800, likes: 1140, comments: 31 },
     items: [
-      { uid: 'instagram:ig1', id: 'ig1', platform: 'instagram', title: 'Zero Cloud! Local-First Rust Audio Sync Running at 0.2ms on OLED', url: 'https://www.instagram.com/', publishedAt: hAgo(5), views: 11800, reach: 10100, likes: 710, comments: 19, extra: 'REELS' },
-      { uid: 'instagram:ig2', id: 'ig2', platform: 'instagram', title: 'Why I Replaced $79/mo SaaS Analytics With a 0-Dependency Node Tool', url: 'https://www.instagram.com/', publishedAt: hAgo(30), views: 4900, reach: 4200, likes: 280, comments: 8, extra: 'REELS' },
-      { uid: 'instagram:ig3', id: 'ig3', platform: 'instagram', title: 'Shipping Signed Windows + Android Releases Automatically in 90 Seconds', url: 'https://www.instagram.com/', publishedAt: hAgo(78), views: 2900, reach: 2500, likes: 150, comments: 4, extra: 'REELS' },
+      { uid: 'instagram:ig1', id: 'ig1', platform: 'instagram', title: 'Diffing Two 4GB SQLite Files in 180ms Without Temp Tables', url: 'https://www.instagram.com/', publishedAt: hAgo(5), views: 11800, reach: 10100, likes: 710, comments: 19, extra: 'REELS' },
+      { uid: 'instagram:ig2', id: 'ig2', platform: 'instagram', title: 'Peer-to-Peer LAN File Transfer Over WebRTC Data Channels', url: 'https://www.instagram.com/', publishedAt: hAgo(30), views: 4900, reach: 4200, likes: 280, comments: 8, extra: 'REELS' },
+      { uid: 'instagram:ig3', id: 'ig3', platform: 'instagram', title: 'Automating Code-Signed Windows and macOS Builds in GitHub Actions', url: 'https://www.instagram.com/', publishedAt: hAgo(78), views: 2900, reach: 2500, likes: 150, comments: 4, extra: 'REELS' },
     ],
     comments: [
       {
@@ -61,12 +57,12 @@ export function buildDemoSnapshot(version = '1.0.0') {
         id: 'c-ig-1',
         platform: 'instagram',
         platformLabel: 'Instagram',
-        author: '@linus_builds',
+        author: '@lena_codes',
         isOwner: false,
         isNew: true,
-        text: 'Does this run on macOS and Linux too or just Windows?',
+        text: 'Does the arm64 .dmg run natively on M4 Macs or does it still require Rosetta?',
         createdAt: hAgo(1),
-        postTitle: 'Zero Cloud! Local-First Rust Audio Sync Running at 0.2ms on OLED',
+        postTitle: 'Peer-to-Peer LAN File Transfer Over WebRTC Data Channels',
         postUrl: 'https://www.instagram.com/',
         canReplyDirect: true,
         replies: [],
@@ -77,12 +73,12 @@ export function buildDemoSnapshot(version = '1.0.0') {
   const facebook = {
     ok: true,
     label: 'Facebook Page',
-    handle: 'IndieForge Studio',
+    handle: 'Northwind Tools',
     url: 'https://www.facebook.com/',
     stats: { followers: 410, posts: 10, views: 6420, likes: 295, comments: 14 },
     items: [
-      { uid: 'facebook:fb1', id: 'fb1', platform: 'facebook', title: 'Zero Cloud! Local-First Rust Audio Sync Running at 0.2ms on OLED', url: 'https://www.facebook.com/', publishedAt: hAgo(5), views: 4120, likes: 190, comments: 9, extra: 'FB REEL' },
-      { uid: 'facebook:fb2', id: 'fb2', platform: 'facebook', title: 'Shipping Signed Windows + Android Releases Automatically in 90 Seconds', url: 'https://www.facebook.com/', publishedAt: hAgo(78), views: 2300, likes: 105, comments: 5, extra: 'FB REEL' },
+      { uid: 'facebook:fb1', id: 'fb1', platform: 'facebook', title: 'Diffing Two 4GB SQLite Files in 180ms Without Temp Tables', url: 'https://www.facebook.com/', publishedAt: hAgo(5), views: 4120, likes: 190, comments: 9, extra: 'FB REEL' },
+      { uid: 'facebook:fb2', id: 'fb2', platform: 'facebook', title: 'Automating Code-Signed Windows and macOS Builds in GitHub Actions', url: 'https://www.facebook.com/', publishedAt: hAgo(78), views: 2300, likes: 105, comments: 5, extra: 'FB REEL' },
     ],
     comments: [],
   };
@@ -90,14 +86,14 @@ export function buildDemoSnapshot(version = '1.0.0') {
   const tiktok = {
     ok: true,
     label: 'TikTok',
-    handle: 'IndieForge (@indieforgedev)',
+    handle: 'Northwind (@northwind_dev)',
     url: 'https://www.tiktok.com/',
     missingScope: false,
     scopeHint: '',
     stats: { followers: 2340, posts: 16, views: 41200, likes: 3180, comments: 112, shares: 245 },
     items: [
-      { uid: 'tiktok:tt1', id: 'tt1', platform: 'tiktok', title: 'Zero Cloud! Local-First Rust Audio Sync Running at 0.2ms on OLED', url: 'https://www.tiktok.com/', publishedAt: hAgo(5), views: 26400, likes: 2140, comments: 78, shares: 182, extra: 'TIKTOK' },
-      { uid: 'tiktok:tt2', id: 'tt2', platform: 'tiktok', title: 'Why I Replaced $79/mo SaaS Analytics With a 0-Dependency Node Tool', url: 'https://www.tiktok.com/', publishedAt: hAgo(31), views: 14800, likes: 1040, comments: 34, shares: 63, extra: 'TIKTOK' },
+      { uid: 'tiktok:tt1', id: 'tt1', platform: 'tiktok', title: 'Diffing Two 4GB SQLite Files in 180ms Without Temp Tables', url: 'https://www.tiktok.com/', publishedAt: hAgo(5), views: 26400, likes: 2140, comments: 78, shares: 182, extra: 'TIKTOK' },
+      { uid: 'tiktok:tt2', id: 'tt2', platform: 'tiktok', title: 'Peer-to-Peer LAN File Transfer Over WebRTC Data Channels', url: 'https://www.tiktok.com/', publishedAt: hAgo(31), views: 14800, likes: 1040, comments: 34, shares: 63, extra: 'TIKTOK' },
     ],
     comments: [],
   };
@@ -105,12 +101,12 @@ export function buildDemoSnapshot(version = '1.0.0') {
   const x = {
     ok: true,
     label: 'X / Twitter',
-    handle: '@IndieForgeDev',
+    handle: '@northwind_dev',
     url: 'https://x.com/',
     stats: { followers: 1290, posts: 24, views: 18400, likes: 490, comments: 28 },
     items: [
-      { uid: 'x:x1', id: 'x1', platform: 'x', title: 'Zero Cloud! Local-First Rust Audio Sync Running at 0.2ms on OLED', url: 'https://x.com/', publishedAt: hAgo(6), views: 11200, likes: 310, comments: 19, extra: 'POST' },
-      { uid: 'x:x2', id: 'x2', platform: 'x', title: 'Why I Replaced $79/mo SaaS Analytics With a 0-Dependency Node Tool', url: 'https://x.com/', publishedAt: hAgo(32), views: 7200, likes: 180, comments: 9, extra: 'POST' },
+      { uid: 'x:x1', id: 'x1', platform: 'x', title: 'Diffing Two 4GB SQLite Files in 180ms Without Temp Tables', url: 'https://x.com/', publishedAt: hAgo(6), views: 11200, likes: 310, comments: 19, extra: 'POST' },
+      { uid: 'x:x2', id: 'x2', platform: 'x', title: 'Peer-to-Peer LAN File Transfer Over WebRTC Data Channels', url: 'https://x.com/', publishedAt: hAgo(32), views: 7200, likes: 180, comments: 9, extra: 'POST' },
     ],
     comments: [
       {
@@ -118,12 +114,12 @@ export function buildDemoSnapshot(version = '1.0.0') {
         id: '19876543210',
         platform: 'x',
         platformLabel: 'X',
-        author: '@sarah_ships',
+        author: '@dan_ops',
         isOwner: false,
         isNew: false,
-        text: 'Love the pure OLED look! Exporting the Launch Flex Card right after our v2 release.',
+        text: 'Any chance of a Homebrew tap alongside the winget manifest in the 2.5 release?',
         createdAt: hAgo(9),
-        postTitle: 'Mention on X (@sarah_ships)',
+        postTitle: 'Mention on X (@dan_ops)',
         postUrl: 'https://x.com/',
         canReplyDirect: true,
         replies: [],
@@ -133,10 +129,10 @@ export function buildDemoSnapshot(version = '1.0.0') {
 
   const github = {
     ok: true,
-    owner: 'IndieForge',
+    owner: 'northwind-tools',
     authenticated: true,
     label: 'GitHub Releases',
-    handle: 'github.com/IndieForge',
+    handle: 'github.com/northwind-tools',
     url: 'https://github.com',
     fromCache: false,
     rateLimited: false,
@@ -160,8 +156,8 @@ export function buildDemoSnapshot(version = '1.0.0') {
       {
         ok: true,
         status: 'live',
-        owner: 'IndieForge',
-        repo: 'PulseDeck',
+        owner: 'northwind-tools',
+        repo: 'sqlite-diff',
         url: 'https://github.com',
         stars: 1640,
         forks: 118,
@@ -181,17 +177,17 @@ export function buildDemoSnapshot(version = '1.0.0') {
         deltaHuman: 220,
         assetBreakdown: { exe: 3820, msi: 0, msix: 640, apk: 1420, aab: 0, mac: 980, linux: 520, archive: 0, other: 0, checksum: 1040 },
         latestAssets: [
-          { name: 'PulseDeck-Setup-2.4.0.exe', kind: 'exe', isInstaller: true, downloadCount: 1180, estHumanInstalls: 1177 },
-          { name: 'PulseDeck-2.4.0-arm64.dmg', kind: 'mac', isInstaller: true, downloadCount: 540, estHumanInstalls: 537 },
-          { name: 'PulseDeck-2.4.0.apk', kind: 'apk', isInstaller: true, downloadCount: 490, estHumanInstalls: 487 },
+          { name: 'sqlite-diff-setup-2.4.0.exe', kind: 'exe', isInstaller: true, downloadCount: 1180, estHumanInstalls: 1177 },
+          { name: 'sqlite-diff-2.4.0-arm64.dmg', kind: 'mac', isInstaller: true, downloadCount: 540, estHumanInstalls: 537 },
+          { name: 'sqlite-diff-2.4.0-amd64.deb', kind: 'linux', isInstaller: true, downloadCount: 490, estHumanInstalls: 487 },
           { name: 'SHA256SUMS.txt', kind: 'checksum', isInstaller: false, downloadCount: 280, estHumanInstalls: 0 },
         ],
       },
       {
         ok: true,
         status: 'live',
-        owner: 'IndieForge',
-        repo: 'WhisperLocal',
+        owner: 'northwind-tools',
+        repo: 'lan-drop',
         url: 'https://github.com',
         stars: 890,
         forks: 56,
@@ -211,16 +207,16 @@ export function buildDemoSnapshot(version = '1.0.0') {
         deltaHuman: 104,
         assetBreakdown: { exe: 2140, msi: 0, msix: 0, apk: 680, aab: 0, mac: 480, linux: 420, archive: 0, other: 0, checksum: 490 },
         latestAssets: [
-          { name: 'WhisperLocal-Setup-1.3.0.exe', kind: 'exe', isInstaller: true, downloadCount: 690, estHumanInstalls: 687 },
-          { name: 'WhisperLocal-1.3.0.AppImage', kind: 'linux', isInstaller: true, downloadCount: 320, estHumanInstalls: 317 },
+          { name: 'lan-drop-setup-1.3.0.exe', kind: 'exe', isInstaller: true, downloadCount: 690, estHumanInstalls: 687 },
+          { name: 'lan-drop-1.3.0.apk', kind: 'apk', isInstaller: true, downloadCount: 320, estHumanInstalls: 317 },
           { name: 'SHA256SUMS.txt', kind: 'checksum', isInstaller: false, downloadCount: 130, estHumanInstalls: 0 },
         ],
       },
       {
         ok: true,
         status: 'live',
-        owner: 'IndieForge',
-        repo: 'AirDropLAN',
+        owner: 'northwind-tools',
+        repo: 'framecap',
         url: 'https://github.com',
         stars: 310,
         forks: 20,
@@ -240,15 +236,15 @@ export function buildDemoSnapshot(version = '1.0.0') {
         deltaHuman: 39,
         assetBreakdown: { exe: 940, msi: 0, msix: 0, apk: 520, aab: 0, mac: 0, linux: 0, archive: 380, other: 0, checksum: 350 },
         latestAssets: [
-          { name: 'AirDropLAN-Setup-1.1.0.exe', kind: 'exe', isInstaller: true, downloadCount: 310, estHumanInstalls: 307 },
-          { name: 'AirDropLAN-1.1.0.apk', kind: 'apk', isInstaller: true, downloadCount: 200, estHumanInstalls: 197 },
+          { name: 'framecap-setup-1.1.0.exe', kind: 'exe', isInstaller: true, downloadCount: 310, estHumanInstalls: 307 },
+          { name: 'framecap-1.1.0-portable.zip', kind: 'archive', isInstaller: true, downloadCount: 200, estHumanInstalls: 197 },
           { name: 'SHA256SUMS.txt', kind: 'checksum', isInstaller: false, downloadCount: 70, estHumanInstalls: 0 },
         ],
       },
     ],
     trackedPrs: [
-      { ok: true, repo: 'microsoft/winget-pkgs', number: 519270, status: 'Merged', labels: ['Azure-Pipeline-Passed', 'New-Package'], pipelinePassed: true, title: 'New package: IndieForge.PulseDeck version 2.4.0', url: 'https://github.com/microsoft/winget-pkgs', updatedAt: hAgo(4), mergedAt: hAgo(4) },
-      { ok: true, repo: 'microsoft/winget-pkgs', number: 519312, status: 'Open', labels: ['Azure-Pipeline-Passed', 'Policy-Test-2.7'], pipelinePassed: true, title: 'New package: IndieForge.WhisperLocal version 1.3.0', url: 'https://github.com/microsoft/winget-pkgs', updatedAt: hAgo(8), mergedAt: '' },
+      { ok: true, repo: 'microsoft/winget-pkgs', number: 519270, status: 'Merged', labels: ['Azure-Pipeline-Passed', 'New-Package'], pipelinePassed: true, title: 'New package: Northwind.SqliteDiff version 2.4.0', url: 'https://github.com/microsoft/winget-pkgs', updatedAt: hAgo(4), mergedAt: hAgo(4) },
+      { ok: true, repo: 'microsoft/winget-pkgs', number: 519312, status: 'Open', labels: ['Azure-Pipeline-Passed', 'Policy-Test-2.7'], pipelinePassed: true, title: 'New package: Northwind.LanDrop version 1.3.0', url: 'https://github.com/microsoft/winget-pkgs', updatedAt: hAgo(8), mergedAt: '' },
     ],
     items: [],
     comments: [],
@@ -260,9 +256,9 @@ export function buildDemoSnapshot(version = '1.0.0') {
     label: 'Package Registries',
     stats: { totalMonthlyDownloads: 18940, totalWeeklyDownloads: 5120, totalDockerPulls: 42300, packageCount: 3 },
     items: [
-      { ok: true, registry: 'npm', name: 'pulsedeck-cli', url: 'https://www.npmjs.com/', monthly: 12480, weekly: 3420, total: 12480 },
-      { ok: true, registry: 'pypi', name: 'whisper-local-cli', url: 'https://pypi.org/', monthly: 6460, weekly: 1700, total: 6460 },
-      { ok: true, registry: 'docker', name: 'indieforge/relay', url: 'https://hub.docker.com/', monthly: 0, weekly: 0, total: 42300, stars: 84 },
+      { ok: true, registry: 'npm', name: 'sqlite-diff', url: 'https://www.npmjs.com/', monthly: 12480, weekly: 3420, total: 12480 },
+      { ok: true, registry: 'pypi', name: 'pg-snap', url: 'https://pypi.org/', monthly: 6460, weekly: 1700, total: 6460 },
+      { ok: true, registry: 'docker', name: 'northwind/relay', url: 'https://hub.docker.com/', monthly: 0, weekly: 0, total: 42300, stars: 84 },
     ],
   };
 
@@ -278,9 +274,9 @@ export function buildDemoSnapshot(version = '1.0.0') {
     checkoutClicks: 162,
     overallConversionPct: 0.37,
     products: [
-      { product: 'pulsedeck_pro', label: 'PulseDeck Pro', downloads: 7380, checkoutClicks: 94, completedOrders: 31, grossCents: 46469, grossFormatted: '$464.69', conversionPct: 0.42 },
-      { product: 'whisper_supporter', label: 'Whisper Supporter', downloads: 3720, checkoutClicks: 48, completedOrders: 12, grossCents: 17988, grossFormatted: '$179.88', conversionPct: 0.32 },
-      { product: 'tip_jar', label: 'Voluntary Tips', downloads: 0, checkoutClicks: 20, completedOrders: 5, grossCents: 7495, grossFormatted: '$74.95', conversionPct: 0 },
+      { product: 'sqlite_diff_pro', label: 'sqlite-diff GUI License', downloads: 7380, checkoutClicks: 94, completedOrders: 31, grossCents: 46469, grossFormatted: '$464.69', conversionPct: 0.42 },
+      { product: 'landrop_team', label: 'lan-drop Team Pack', downloads: 3720, checkoutClicks: 48, completedOrders: 12, grossCents: 17988, grossFormatted: '$179.88', conversionPct: 0.32 },
+      { product: 'sponsor_once', label: 'One-Time Sponsor', downloads: 0, checkoutClicks: 20, completedOrders: 5, grossCents: 7495, grossFormatted: '$74.95', conversionPct: 0 },
     ],
   };
 
@@ -292,8 +288,8 @@ export function buildDemoSnapshot(version = '1.0.0') {
     ok: true,
     demoMode: true,
     version,
-    brandName: 'IndieForge Studio (Demo)',
-    brandTagline: 'Sample live telemetry - enter your own handles anytime',
+    brandName: 'Northwind Tools (Demo)',
+    brandTagline: 'Sample dataset - connect your own handles anytime',
     checkedAt: nowIso,
     hasBaseline: true,
     baselineSavedAt: hAgo(12),

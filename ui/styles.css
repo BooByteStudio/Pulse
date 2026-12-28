@@ -1,4 +1,4 @@
-/* BooByte Pulse - Pure #000000 OLED Architectural Cockpit Theme */
+/* BooByte Pulse - #000000 OLED Dashboard Styles */
 :root {
   --bg: #000000;
   --surface: #070A10;
@@ -281,6 +281,20 @@ textarea {
 .btn-danger:hover:not(:disabled) {
   border-color: var(--red);
   background: rgba(255, 85, 104, 0.2);
+}
+
+.btn-quit-armed,
+.btn-quit-armed:hover:not(:disabled) {
+  background: var(--red);
+  border-color: var(--red);
+  color: #000000;
+  font-weight: 700;
+}
+
+.kbd-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
 }
 
 .btn-sm {

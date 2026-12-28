@@ -1,8 +1,6 @@
-/**
- * BooByte Pulse - Official TikTok Display API v2 Provider
- * Uses user.info.basic + user.info.stats + video.list (zero scraping, single-flight token rotation).
- */
+// TikTok Display API v2 provider with single-flight rotating refresh-token persistence.
 import { httpRequest, safeNum } from '../http-client.mjs';
+import { extractDistinctCaptionLine } from './meta.mjs';
 
 let cachedToken = { token: '', expiresAt: 0, keyHash: '', scope: '' };
 let refreshInFlight = null;
@@ -175,7 +173,7 @@ export async function fetchTikTok(config, secrets = {}, opts = {}) {
     sumLikes += likes;
     totalComments += cCount;
     totalShares += shares;
-    const rawTitle = String(v.title || v.video_description || 'TikTok Video').replace(/\s+/g, ' ').trim().slice(0, 82);
+    const rawTitle = extractDistinctCaptionLine(v.title || v.video_description, config, 'TikTok Video');
     items.push({
       uid: `tiktok:${v.id}`,
       id: String(v.id || ''),

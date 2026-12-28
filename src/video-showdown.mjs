@@ -1,8 +1,4 @@
-/**
- * BooByte Pulse - Cross-Platform Video Showdown Engine
- * Automatically clusters the same video across YouTube, Instagram Reels, Facebook Reels,
- * TikTok, and X into one side-by-side comparison row with a Platform Winner badge.
- */
+// Cross-platform video clustering by normalized title tokens and 72-hour publish window.
 import { safeNum, safeTime } from './http-client.mjs';
 
 const STOPWORDS = new Set([
@@ -201,23 +197,38 @@ export function buildVideoShowdown(platforms = {}, pinnedGroups = []) {
 
   groups.sort((a, b) => (b.totalViews - a.totalViews) || (safeTime(b.latestPublishedAt) - safeTime(a.latestPublishedAt)));
 
-  // Disambiguate any identical fallback titles by appending short date
+  // Disambiguate any identical fallback titles by date, and append #1/#2 if same-day collisions remain
   const titleCounts = new Map();
   for (const g of groups) {
     const k = g.title.toLowerCase();
     titleCounts.set(k, (titleCounts.get(k) || 0) + 1);
   }
-  const seenTitleIndex = new Map();
   for (const g of groups) {
     const k = g.title.toLowerCase();
     if ((titleCounts.get(k) || 0) > 1) {
-      const n = (seenTitleIndex.get(k) || 0) + 1;
-      seenTitleIndex.set(k, n);
       const ms = safeTime(g.latestPublishedAt);
       const dateTag = ms > 0
         ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-        : `#${n}`;
-      g.title = truncateTitle(`${g.title} (${dateTag})`, 92);
+        : '';
+      if (dateTag) {
+        g.title = truncateTitle(`${g.title} (${dateTag})`, 92);
+      }
+    }
+  }
+  const secondPassCounts = new Map();
+  for (const g of groups) {
+    const k = g.title.toLowerCase();
+    secondPassCounts.set(k, (secondPassCounts.get(k) || 0) + 1);
+  }
+  const secondPassIndex = new Map();
+  for (const g of groups) {
+    const k = g.title.toLowerCase();
+    if ((secondPassCounts.get(k) || 0) > 1) {
+      const n = (secondPassIndex.get(k) || 0) + 1;
+      secondPassIndex.set(k, n);
+      g.title = g.title.endsWith(')')
+        ? `${g.title.slice(0, -1)} #${n})`
+        : `${g.title} #${n}`;
     }
   }
 

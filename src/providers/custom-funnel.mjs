@@ -1,8 +1,4 @@
-/**
- * BooByte Pulse - Optional Zero-PII Custom Revenue & Funnel Webhook Provider
- * Supports BooByte /api/v1/pulse-metrics schema or generic { ordersCount, grossRevenueCents, products }.
- * Strictly strips any non-numeric or PII fields (never stores emails, names, or keys).
- */
+// Optional aggregate JSON store/funnel reader (discards any non-numeric or PII properties).
 import { httpRequest, safeNum } from '../http-client.mjs';
 
 export function formatUsdFromCents(cents) {

@@ -1,91 +1,108 @@
 # BooByte Pulse
 
-**Local-first, `$0/mo` open-source analytics & unified inbox cockpit for indie developers and creators.**
+[![CI](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](./LICENSE)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-22E58A.svg)](./package.json)
 
-Track **GitHub Releases + Est. Human Installs** (filtering out SHA256/manifest files and CI crawler noise), **npm / PyPI / Docker Hub downloads**, **zero-key YouTube stats**, plus optional official-API **Instagram Reels, Facebook Reels, TikTok, and X** in one pure `#000000` OLED desktop cockpit running strictly on `127.0.0.1`.
+**Local-first release, package, and video analytics dashboard with a unified social comment inbox.**
 
-Zero cloud database. Zero telemetry. Zero npm runtime dependencies.
+BooByte Pulse runs as a zero-dependency Node.js server bound strictly to `127.0.0.1`. It pulls **GitHub Releases**, **npm / PyPI / Docker Hub download counts**, and **YouTube channel stats** out of the box with zero API keys, and optionally connects to official **Instagram Business**, **Facebook Page**, **TikTok Display API v2**, and **X API v2** accounts using an encrypted local credential vault.
 
----
+No cloud backend. No account signup. Zero telemetry.
 
-## Why Indie Devs & Creators Use BooByte Pulse
-
-- **Works in 10 Seconds With Zero API Keys:** Enter your GitHub handle, YouTube `@handle`, and optional npm/PyPI/Docker packages to get live telemetry immediately, or run `--demo` to explore everything in 1 second.
-- **Est. Human Installs (Bot-Filtered GitHub Releases):** Separates real installers (`.exe`, `.msi`, `.msix`, `.apk`, `.dmg`, `.AppImage`, `.deb`, `.rpm`, `.zip`) from checksums/manifests and subtracts configurable CI/mirror crawler hits per asset.
-- **Cross-Platform Video Showdown:** Automatically matches the same clip across YouTube, Instagram Reels, Facebook Reels, TikTok, and X into one side-by-side matrix with a **Platform Winner** badge and share percentage.
-- **1-Click OLED Launch / Growth Flex Card Studio:** Generate crisp pure `#000000` OLED PNG milestone cards (`1200x675` landscape for X/LinkedIn/Show HN/Discord or `1080x1080` square for Instagram) directly on local HTML5 Canvas, with toggleable metrics so you never leak private revenue.
-- **Unified Official-API Comment Inbox:** Read outside comments across connected accounts and send 1-click replies via official Meta Graph API v22.0 (Instagram & Facebook) and X API v2.
-- **Zero-PII Optional Store Funnel:** Point at any aggregate JSON endpoint (such as `/api/v1/pulse-metrics`) to pair installer downloads with conversion rates while strictly stripping emails, names, and license keys.
+![BooByte Pulse Dashboard](docs/screenshot-dashboard.png)
 
 ---
 
-## 10-Second Quickstart
+## Quickstart
 
-Requires **Node.js 20.11+** (zero external packages installed):
+Requires **Node.js 20.11+** (zero external npm packages installed):
 
 ```bash
-# Launch your own local cockpit (opens on http://127.0.0.1:8791/)
+# Start on http://127.0.0.1:8791/ (opens 10-second setup on first run)
 npx boobyte-pulse
 
-# Or explore the full interactive OLED dashboard & Flex Card Studio immediately in Demo Mode
+# Or preview every panel and the PNG Flex Card Studio with sample data
 npx boobyte-pulse --demo
 ```
 
-Or run from a local clone:
+Run from source:
 
 ```bash
 git clone https://github.com/BooByteStudio/Pulse.git
 cd Pulse
 npm start
-# or
-npm run demo
 ```
 
-### CLI Options
+### CLI Flags
 
 | Flag | Description |
 | :--- | :--- |
-| `--port <num>` | Loopback port (default: `8791`, env: `BOOBYTE_PULSE_PORT`) |
-| `--demo` | Launch directly in Live Demo Mode with realistic sample telemetry |
-| `--no-open` | Start the loopback server without auto-opening a browser tab |
-| `--check-only` | Print compact JSON deltas since your last baseline (great for background toast watchers) |
-| `--mark-seen` | Save the current snapshot as your baseline and mark comments seen |
-| `--data-dir <dir>` | Override local config & encrypted vault directory (`BOOBYTE_PULSE_DATA_DIR`) |
+| `--port <num>` | Loopback port (default: `8791`, env: `BOOBYTE_PULSE_PORT`; auto-detects existing instance) |
+| `--demo` | Start in Demo Mode with sample repo, package, and multi-platform video data |
+| `--no-open` | Start the loopback server without opening a browser tab |
+| `--check-only` | Print compact JSON deltas since your last saved baseline and exit |
+| `--mark-seen` | Save current totals and comment IDs as the seen baseline and exit |
+| `--data-dir <dir>` | Custom directory for local config and encrypted vault (`BOOBYTE_PULSE_DATA_DIR`) |
 
 ---
 
-## Official Data Sources
+## What It Does
 
-| Source | Auth Required? | What It Tracks |
+- **Zero-Key Release & Package Tracking:** Enter a GitHub username/org, a YouTube `@handle`, and optional npm, PyPI, or Docker Hub packages to load live numbers immediately without creating developer portal apps.
+- **Installer-Only `Est. Human Installs`:** Separates actual binary installers from checksums/manifests and applies a configurable mirror/scanner baseline offset (details below). Also tracks open/merged PRs in external package repos such as `microsoft/winget-pkgs`.
+- **Cross-Platform Video Showdown:** Clusters the same video across YouTube, Instagram Reels, Facebook Reels, TikTok, and X by normalized title tokens and a 72-hour publish window so you can compare views side by side in one row.
+- **Local HTML5 Canvas Share Cards (`1200x675` & `1080x1080`):** Exports pure `#000000` OLED PNG milestone cards locally in your browser. Revenue metrics are unchecked by default so you never share private store numbers unless you opt in.
+
+![BooByte Pulse Flex Card Studio](docs/screenshot-flex-card.png)
+
+- **Unified Official-API Comment Inbox:** Aggregates outside comments from YouTube Data API v3, Instagram, Facebook, and X, with direct 1-click replies on Meta Graph API v22.0 and X API v2.
+- **Optional Aggregate Store Funnel:** Reads any aggregate JSON endpoint returning order and click counts while discarding non-numeric and PII fields.
+
+---
+
+## How `Est. Human Installs` Is Calculated
+
+GitHub's public `/releases` REST API exposes an integer `download_count` per release asset and does **not** expose CDN User-Agent logs. Raw GitHub download totals are routinely inflated by two things: auto-updater metadata files and automated release scanners/mirrors.
+
+BooByte Pulse computes `Est. Human Installs` in two transparent steps:
+
+1. **Excludes non-installer assets:** Checksums and updater metadata (`SHA256SUMS.txt`, `.sha256`, `.sig`, `.blockmap`, `latest.yml`, manifests) are counted under `Raw Release Hits` (`CHK`), never as installs. Only actual packages/archives (`.exe`, `.msi`, `.msix`, `.apk`, `.aab`, `.dmg`, `.pkg`, `.AppImage`, `.deb`, `.rpm`, `.flatpak`, `.snap`, `.zip`, `.tar.gz`, `.7z`) count toward `Installer Downloads`.
+2. **Subtracts a configurable baseline offset:** Subtracts `crawlerHitsPerAsset` (default `3`, configurable from `0` to `20` in Settings, floored at `0` per asset) to discount initial mirror/scanner hits on newly published binaries. Set it to `0` in Settings if you want unmodified installer asset counts.
+
+---
+
+## Data Sources
+
+| Source | Auth Required? | Endpoints & Scope |
 | :--- | :--- | :--- |
-| **GitHub Releases & PRs** | Zero-key (optional `GITHUB_TOKEN` for 5,000 req/hr) | Auto-discovered public repos, installer-only Est. Human Installs, OS breakdown, stars/forks/issues, tracked PRs (e.g. `microsoft/winget-pkgs`), ETag `304` + rate-limit cache |
-| **npm / PyPI / Docker Hub** | Zero-key | 30-day & 7-day npm/PyPI package downloads + Docker Hub total pulls & stars |
-| **YouTube** | Zero-key Atom feed (optional `YOUTUBE_DATA_API_KEY`) | Video views/likes via `@handle` or `UC...` ID; add Data API key for subscribers + comment inbox |
-| **Instagram Business** | Optional Meta Graph API v22.0 | Followers, posts, likes, comments, Reel `views` & `reach` insights (`instagram_manage_insights`), 1-click official replies |
-| **Facebook Page** | Optional Meta Graph API v22.0 | Page followers, Facebook Reels views/likes/comments, 1-click official replies |
-| **TikTok** | Optional TikTok Display API v2 | Profile stats (`user.info.stats`), recent videos (`video.list`), views/likes/comments/shares, auto-rotating refresh tokens |
-| **X / Twitter** | Optional BYOK X API v2 OAuth2 | Impressions, likes, followers, mentions, 1-click official replies |
-| **Custom Store Funnel** | Optional public/local JSON URL | Aggregate orders, gross revenue, checkout clicks, download-to-order conversion (strictly zero PII) |
+| **GitHub Releases & PRs** | Zero-key (`60/hr`), optional `GITHUB_TOKEN` (`5,000/hr`) | Public repos, releases, asset breakdown, stars/forks/issues, external PR search, ETag `304` + rate-limit disk cache |
+| **npm / PyPI / Docker Hub** | Zero-key | `api.npmjs.org` (30d/7d, scoped & unscoped), `pypistats.org` (30d/7d), `hub.docker.com` (pulls & stars) |
+| **YouTube** | Zero-key Atom feed, optional `YOUTUBE_DATA_API_KEY` | Resolves `@handle`, channel URL, or `UC...` ID; Data API v3 adds subscriber count and comment inbox |
+| **Instagram Business** | Optional Meta Graph API v22.0 | Profile stats, Reel `views` & `reach` (`instagram_manage_insights`, 1-item scope probe), comments, direct replies |
+| **Facebook Page** | Optional Meta Graph API v22.0 | Page followers, Facebook Reels views/likes/comments, direct replies |
+| **TikTok** | Optional TikTok Display API v2 | `user.info.basic`, `user.info.stats`, `video.list` (`max_count: 20`), single-flight rotating refresh token |
+| **X / Twitter** | Optional BYOK X API v2 OAuth 2.0 | User metrics, recent post impressions/likes, mentions, direct replies, rotating refresh token |
+| **Custom Store Funnel** | Optional JSON URL | Aggregate orders, gross cents, checkout clicks, conversion rate (all non-numeric/PII keys stripped) |
 
 ---
 
-## Local-First Security & Privacy
+## Security & Local Threat Model
 
-BooByte Pulse is engineered for security-conscious developers:
-
-- **Loopback-Only Binding:** Listens exclusively on `127.0.0.1` (never `0.0.0.0`).
-- **DNS-Rebinding & CSRF Defenses:** Enforces exact `Host` allowlist (`403`) and strict `POST`/`PUT`/`DELETE` `Origin` checks (`403`), plus a `32 KiB` JSON body cap (`413`).
-- **Strict Content Security Policy:** `script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'` with zero inline scripts or inline event handlers.
-- **Encrypted Local Credential Vault:** API keys and OAuth tokens are encrypted at rest with `AES-256-GCM` in your OS user-data directory (`%LOCALAPPDATA%\BooBytePulse`, `~/Library/Application Support/BooBytePulse`, or `~/.config/boobyte-pulse`) backed by an owner-only ACL key file. Secrets are never returned by `/api/credentials` (boolean presence flags only).
-- **100% Official APIs:** Zero browser-cookie scraping, zero headless browser spoofing, zero undocumented endpoints.
-
-See `SECURITY.md` for full details and vulnerability reporting.
+- **Loopback Only:** Binds strictly to `127.0.0.1` (never `0.0.0.0`).
+- **DNS-Rebinding & CSRF Guards:** Rejects unexpected `Host` headers (`403`), enforces `X-Pulse-Request: 1` + `Content-Type: application/json` + `Origin` validation on all mutating routes (`403`/`415`), and caps JSON bodies at `32 KiB` (`413`).
+- **Strict CSP & Redirect Hygiene:** `script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'` (zero inline scripts or inline handlers). Upstream HTTP redirects across origins automatically strip `Authorization` and `Cookie` headers.
+- **Credential Vault (`AES-256-GCM` + OS Key Protection):**
+  - Stored locally under `%LOCALAPPDATA%\BooBytePulse` (Windows), `~/Library/Application Support/BooBytePulse` (macOS), or `~/.config/boobyte-pulse` (Linux).
+  - On **Windows**, the 256-bit vault key in `.vault.key` is wrapped with **Windows DPAPI (`CurrentUser` scope)** and restricted to your user SID via `icacls.exe`. On **macOS and Linux**, `.vault.key` is written with `0600` owner-only permissions.
+  - `/api/credentials` returns boolean presence flags only; raw secrets are never returned over HTTP.
+  - *Threat boundary:* Protects against browser/XSS inspection, cross-origin localhost attacks, accidental screen-shares, and other non-admin OS accounts, not against malicious code already running as your own logged-in OS user. See [SECURITY.md](./SECURITY.md) for the full threat model.
 
 ---
 
-## Optional Windows Silent Activity Watcher
+## Optional Windows Background Toast Watcher
 
-On Windows, you can run `scripts/pulse-notify.ps1` manually or from Windows Task Scheduler to display a clean native toast notification only when new comments, installs, stars, or orders arrive:
+Run `scripts/pulse-notify.ps1` on a Windows Task Scheduler interval to show a native tray notification only when new comments, installs, stars, or orders arrive:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pulse-notify.ps1
@@ -93,19 +110,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pulse-notify.ps1
 
 ---
 
-## Development & Tests
+## Tests
 
 ```bash
 npm test
 ```
 
-Runs the full built-in `node:test` suite covering encrypted vault round-trips, GitHub installer filtering & ETag/403 caching, npm/PyPI/Docker Hub, YouTube Atom/Data API, Meta Reel insights short-circuiting, TikTok/X token rotation, zero-PII funnel stripping, Video Showdown clustering, and loopback HTTP security guards.
+Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key wrapping, cross-origin redirect auth stripping, DNS-rebinding and `X-Pulse-Request` CSRF guards, GitHub ETag/403 caching, npm/PyPI/Docker Hub counters, YouTube `@handle` resolution, Meta insight short-circuiting, TikTok/X token rotation, and Video Showdown clustering.
 
 ---
 
 ## License & Trademarks
 
-- **Source Code:** Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)**. See `LICENSE`.
-- **Brand & Trademarks:** `BooByte`, `BooByte Studio`, and `BooByte Pulse` names and logos are trademarks of BOOBYTE LLC. If you redistribute a modified fork or hosted SaaS version, please follow `TRADEMARK.md` and AGPL-3.0 source-availability requirements.
+- **Code:** GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](./LICENSE).
+- **Trademarks:** `BooByte`, `BooByte Studio`, and `BooByte Pulse` are trademarks of BOOBYTE LLC and are not granted under the AGPL-3.0 copyright license. Modified forks or third-party hosted deployments must follow [TRADEMARK.md](./TRADEMARK.md) and AGPL-3.0 source disclosure terms.
 
 Built by [BooByte Studio](https://boobyte.com) | [boobyte.com/pulse](https://boobyte.com/pulse)

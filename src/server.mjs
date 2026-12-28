@@ -1,7 +1,4 @@
-/**
- * BooByte Pulse - Hardened Loopback-Only HTTP Server (127.0.0.1 ONLY)
- * Exact Host DNS-rebinding guard, POST Origin CSRF guard, strict CSP, zero secret leaks.
- */
+// Loopback HTTP server (127.0.0.1 only) with Host allowlist, custom-header CSRF guard, and CSP.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -98,9 +95,19 @@ export function createPulseServer({
     }
 
     const method = (req.method || 'GET').toUpperCase();
-    const originHeader = String(req.headers.origin || '').trim().toLowerCase();
-    if ((method === 'POST' || method === 'PUT' || method === 'DELETE') && originHeader && !allowedOrigins.has(originHeader)) {
-      return sendJson(res, { ok: false, error: 'Forbidden origin' }, 403);
+    const isMutating = method === 'POST' || method === 'PUT' || method === 'DELETE';
+    if (isMutating) {
+      const originHeader = String(req.headers.origin || '').trim().toLowerCase();
+      if (originHeader && !allowedOrigins.has(originHeader)) {
+        return sendJson(res, { ok: false, error: 'Forbidden origin' }, 403);
+      }
+      if (String(req.headers['x-pulse-request'] || '').trim() !== '1') {
+        return sendJson(res, { ok: false, error: 'Missing X-Pulse-Request CSRF header' }, 403);
+      }
+      const contentType = String(req.headers['content-type'] || '').toLowerCase();
+      if (!contentType.startsWith('application/json')) {
+        return sendJson(res, { ok: false, error: 'Expected application/json Content-Type' }, 415);
+      }
     }
 
     let url;

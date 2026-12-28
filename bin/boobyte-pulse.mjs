@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-/**
- * BooByte Pulse CLI Entrypoint (`npx boobyte-pulse`)
- * Zero external dependencies. Local loopback only (127.0.0.1).
- * Handles double-launch single-instance detection and clean port fallback.
- */
+// CLI entrypoint for boobyte-pulse (single-instance loopback detection and --check-only mode).
 import { execFile } from 'node:child_process';
 import http from 'node:http';
 import process from 'node:process';
@@ -128,7 +124,7 @@ async function main() {
     return;
   }
   if (args.help) {
-    console.log(`BooByte Pulse v${PULSE_VERSION} - Local-First Open-Source Creator & Dev Analytics Cockpit`);
+    console.log(`boobyte-pulse v${PULSE_VERSION} - local-first release, package, and video analytics`);
     console.log('');
     console.log('Usage: boobyte-pulse [options]');
     console.log('  --port <num>      Loopback port (default: 8791)');

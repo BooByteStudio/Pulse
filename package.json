@@ -1,7 +1,7 @@
 {
   "name": "boobyte-pulse",
   "version": "1.0.0",
-  "description": "Local-first, $0/mo open-source analytics and unified social inbox cockpit for indie developers and creators (GitHub Releases, Est. Human Installs, npm, PyPI, YouTube, Instagram, Facebook, TikTok, X).",
+  "description": "Local-first analytics and social inbox for GitHub Releases, packages, and video channels.",
   "type": "module",
   "license": "AGPL-3.0-only",
   "author": "BOOBYTE LLC <support@boobyte.com>",

@@ -1,8 +1,4 @@
-/**
- * BooByte Pulse - YouTube Provider
- * Supports zero-key public Atom feed (works with @handle, channel URL, or UC... ID)
- * plus full YouTube Data API v3 when YOUTUBE_DATA_API_KEY is stored in the local vault.
- */
+// YouTube channel provider supporting public Atom feeds (@handle resolution) and Data API v3.
 import { httpRequest, safeNum } from '../http-client.mjs';
 
 function decodeXml(str) {

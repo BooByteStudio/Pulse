@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BooByte Pulse | Local-First Indie Analytics</title>
+  <title>BooByte Pulse | Local-First Release &amp; Channel Analytics</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -18,7 +18,7 @@
             <span id="versionPill" class="pill mono">v1.0.0</span>
             <span id="modePill" class="pill pill-green"><span class="live-dot"></span> LIVE</span>
           </div>
-          <div id="brandTagline" class="brand-sub">Local-first open-source analytics cockpit (127.0.0.1)</div>
+          <div id="brandTagline" class="brand-sub">Local-first release &amp; channel stats (127.0.0.1)</div>
         </div>
       </div>
 
@@ -34,7 +34,7 @@
 
     <section id="statusBanner" class="status-banner">
       <div class="status-left">
-        <span id="statusText">Loading telemetry snapshot...</span>
+        <span id="statusText">Loading latest snapshot...</span>
         <button id="btnConnectFromDemo" type="button" class="btn btn-sm btn-primary hidden">Connect Your Accounts (10s)</button>
       </div>
       <div id="quickLinks" class="status-links"></div>
@@ -71,7 +71,7 @@
         <div class="kpi-value-row">
           <div id="kpiInstalls" class="kpi-value">0</div>
         </div>
-        <div id="kpiInstallsSub" class="kpi-sub">Filtered installer assets (bot hits removed)</div>
+        <div id="kpiInstallsSub" class="kpi-sub">Installer assets minus mirror baseline</div>
       </article>
 
       <article class="kpi-card accent-white">
@@ -112,7 +112,7 @@
       <div class="panel-head">
         <div class="panel-title-wrap">
           <h2 id="funnelTitle" class="panel-title">Store &amp; Funnel</h2>
-          <div class="panel-desc">Aggregate conversion telemetry with strict zero-PII enforcement</div>
+          <div class="panel-desc">Aggregate order and conversion counts (no emails or buyer data)</div>
         </div>
         <div id="funnelMeta" class="panel-meta"></div>
       </div>
@@ -151,7 +151,8 @@
     </section>
 
     <footer class="app-footer">
-      <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero Telemetry | AGPL-3.0</div>
+      <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero telemetry | AGPL-3.0</div>
+      <div class="kbd-hint">Keys: [R] Refresh | [F] Flex Card | [S] Settings | [D] Demo</div>
       <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a></div>
     </footer>
   </div>
@@ -169,8 +170,8 @@
 
       <form id="onboardingForm" class="form-grid">
         <div class="field">
-          <label for="obBrandName">Studio / Brand Name</label>
-          <input id="obBrandName" class="input" type="text" maxlength="60" placeholder="e.g. IndieForge Studio">
+          <label for="obBrandName">Project / Studio Name</label>
+          <input id="obBrandName" class="input" type="text" maxlength="60" placeholder="e.g. Northwind Tools">
         </div>
         <div class="field">
           <label for="obGithubOwner">GitHub Username or Org (Zero-Key)</label>
@@ -191,7 +192,7 @@
 
         <div class="field full modal-footer">
           <button id="btnOnboardingDemo" type="button" class="btn btn-gold">Explore Live Demo Mode</button>
-          <button type="submit" class="btn btn-primary">Launch My Cockpit</button>
+          <button type="submit" class="btn btn-primary">Save &amp; Open Dashboard</button>
         </div>
       </form>
     </div>
@@ -233,7 +234,7 @@
 
           <div class="field">
             <label for="flexHeadline">Card Headline</label>
-            <input id="flexHeadline" class="input" type="text" maxlength="64" value="Build-in-Public Telemetry">
+            <input id="flexHeadline" class="input" type="text" maxlength="64" value="Launch &amp; Growth Snapshot">
           </div>
 
           <div class="field">
@@ -276,7 +277,7 @@
       </div>
 
       <form id="settingsForm" class="form-grid">
-        <div class="field full section-divider">Studio Identity &amp; Zero-Key Sources</div>
+        <div class="field full section-divider">Profile &amp; Zero-Key Sources</div>
 
         <div class="field">
           <label for="cfgBrandName">Brand / Studio Name</label>
@@ -361,7 +362,7 @@
           <input id="cfgFunnelLabel" class="input" type="text" placeholder="Store &amp; Funnel">
         </div>
 
-        <div class="field full section-divider">Encrypted Local Credential Vault (AES-256-GCM, Never Sent Externally)</div>
+        <div class="field full section-divider">Encrypted Local Credential Vault (AES-256-GCM + OS Key Protection)</div>
         <div class="field full field-hint">Leave any secret field blank to keep its existing encrypted value. Click Clear to wipe a stored key.</div>
 
         <div id="vaultFields" class="field full form-grid"></div>

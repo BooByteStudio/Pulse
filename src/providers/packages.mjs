@@ -1,7 +1,4 @@
-/**
- * BooByte Pulse - Zero-Key Package Registry Download Counters
- * Official public REST APIs for npm, PyPI (pypistats), and Docker Hub.
- */
+// Public download counters for npm, PyPI (pypistats), and Docker Hub.
 import { httpRequest, safeNum } from '../http-client.mjs';
 
 export async function fetchPackages(config, opts = {}) {

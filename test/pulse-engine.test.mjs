@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -9,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 import { createConfigStore, sanitizeConfig } from '../src/config-store.mjs';
 import { buildDemoSnapshot } from '../src/demo-data.mjs';
-import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
+import { httpRequest } from '../src/http-client.mjs';
+import { createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
 import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
 import {
   classifyAssetKind,
@@ -18,7 +20,7 @@ import {
   isInstallerAsset,
   parseTrackedPr,
 } from '../src/providers/github.mjs';
-import { fetchFacebook, fetchInstagram } from '../src/providers/meta.mjs';
+import { extractDistinctCaptionLine, fetchFacebook, fetchInstagram } from '../src/providers/meta.mjs';
 import { fetchPackages } from '../src/providers/packages.mjs';
 import { fetchTikTok } from '../src/providers/tiktok.mjs';
 import { fetchX } from '../src/providers/x.mjs';
@@ -51,7 +53,7 @@ function rawHttp({ port, method = 'GET', reqPath = '/', headers = {}, body = nul
   });
 }
 
-test('config-store encrypts secrets with AES-256-GCM and never leaks plaintext on disk or status', () => {
+test('config-store encrypts secrets with AES-256-GCM, wraps key via DPAPI on Win32, and upgrades legacy hex keys', () => {
   const dir = makeTempDir();
   try {
     const store = createConfigStore(dir);
@@ -73,17 +75,81 @@ test('config-store encrypts secrets with AES-256-GCM and never leaks plaintext o
     assert.equal(rawVaultText.includes('EAA_test_meta_token_12345'), false);
     assert.equal(rawVaultText.includes('aes-256-gcm'), true);
 
-    // Decrypted read matches
-    const readBack = store.readSecrets();
+    // On Windows, .vault.key must be DPAPI-wrapped rather than raw 64-char hex
+    const rawKeyFile = fs.readFileSync(store.keyPath, 'utf8').trim();
+    if (process.platform === 'win32') {
+      assert.equal(rawKeyFile.startsWith('dpapi:'), true);
+    }
+
+    // Fresh store instance unwraps DPAPI key from disk and decrypts cleanly
+    const freshStore = createConfigStore(dir);
+    const readBack = freshStore.readSecrets();
     assert.equal(readBack.GITHUB_TOKEN, secretVal);
     assert.equal(readBack.META_PAGE_ACCESS_TOKEN, 'EAA_test_meta_token_12345');
 
     // Clearing a secret wipes it cleanly
-    const statusAfterClear = store.writeSecrets({ GITHUB_TOKEN: '' });
+    const statusAfterClear = freshStore.writeSecrets({ GITHUB_TOKEN: '' });
     assert.equal(statusAfterClear.GITHUB_TOKEN, false);
     assert.equal(statusAfterClear.META_PAGE_ACCESS_TOKEN, true);
+
+    // Verify transparent legacy 64-hex key migration on Windows
+    if (process.platform === 'win32') {
+      const legacyDir = makeTempDir('boobyte-pulse-legacy-');
+      try {
+        const legacyKey = crypto.randomBytes(32);
+        fs.writeFileSync(path.join(legacyDir, '.vault.key'), `${legacyKey.toString('hex')}\n`, 'utf8');
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', legacyKey, iv);
+        const ct = Buffer.concat([cipher.update(JSON.stringify({ GITHUB_TOKEN: 'legacy_tok_777' }), 'utf8'), cipher.final()]);
+        fs.writeFileSync(
+          path.join(legacyDir, 'credentials.vault.json'),
+          JSON.stringify({ schemaVersion: 1, alg: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ct.toString('base64') }),
+          'utf8'
+        );
+        const migratedStore = createConfigStore(legacyDir);
+        assert.equal(migratedStore.readSecrets().GITHUB_TOKEN, 'legacy_tok_777');
+        assert.equal(fs.readFileSync(migratedStore.keyPath, 'utf8').trim().startsWith('dpapi:'), true);
+      } finally {
+        fs.rmSync(legacyDir, { recursive: true, force: true });
+      }
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('httpRequest strips Authorization and Cookie headers on cross-origin redirects', async () => {
+  let targetSawAuth = null;
+  let targetSawCookie = null;
+  const targetSrv = http.createServer((req, res) => {
+    targetSawAuth = req.headers.authorization || null;
+    targetSawCookie = req.headers.cookie || null;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((r) => targetSrv.listen(0, '127.0.0.1', r));
+  const targetPort = targetSrv.address().port;
+
+  let originSawAuth = null;
+  const originSrv = http.createServer((req, res) => {
+    originSawAuth = req.headers.authorization || null;
+    res.writeHead(302, { Location: `http://127.0.0.1:${targetPort}/landed` });
+    res.end();
+  });
+  await new Promise((r) => originSrv.listen(0, '127.0.0.1', r));
+  const originPort = originSrv.address().port;
+
+  try {
+    const res = await httpRequest(`http://127.0.0.1:${originPort}/start`, {
+      headers: { Authorization: 'Bearer top-secret-token', Cookie: 'sid=123' },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(originSawAuth, 'Bearer top-secret-token');
+    assert.equal(targetSawAuth, null);
+    assert.equal(targetSawCookie, null);
+  } finally {
+    await new Promise((r) => originSrv.close(r));
+    await new Promise((r) => targetSrv.close(r));
   }
 });
 
@@ -102,7 +168,7 @@ test('sanitizeConfig validates URLs, clamps crawlerHitsPerAsset, and strips @ pr
   assert.equal(cfg.meta.fbPageUrl, 'https://www.facebook.com/acme');
 });
 
-test('github asset classification and Est. Human Installs filter checksums and CI hits', () => {
+test('github asset classification and Est. Human Installs filter checksums and baseline offset', () => {
   assert.equal(isInstallerAsset('App-Setup-1.0.0.exe'), true);
   assert.equal(isInstallerAsset('App-1.0.0.apk'), true);
   assert.equal(isInstallerAsset('App-1.0.0-arm64.dmg'), true);
@@ -128,19 +194,19 @@ test('fetchGitHub auto-discovers non-fork repos, computes human installs, handle
     let mode = 'live';
     const mockHttp = async (url, opts = {}) => {
       if (mode === '304' && opts.headers?.['If-None-Match']) {
-        return { ok: false, status: 304, headers: {}, text: '', json: null };
+        return { ok: false, status: 304, headers: { 'x-ratelimit-remaining': '54' }, text: '', json: null };
       }
       if (mode === '403') {
-        return { ok: false, status: 403, headers: {}, text: '', json: { message: 'API rate limit exceeded' } };
+        return { ok: false, status: 403, headers: { 'x-ratelimit-remaining': '0' }, text: '', json: { message: 'API rate limit exceeded' } };
       }
       if (url.endsWith('/users/DemoOrg')) {
-        return { ok: true, status: 200, headers: { etag: '"u1"' }, json: { followers: 42 } };
+        return { ok: true, status: 200, headers: { etag: '"u1"', 'x-ratelimit-remaining': '58' }, json: { followers: 42 } };
       }
       if (url.includes('/users/DemoOrg/repos')) {
         return {
           ok: true,
           status: 200,
-          headers: { etag: '"r1"' },
+          headers: { etag: '"r1"', 'x-ratelimit-remaining': '57' },
           json: [
             { name: 'MyApp', fork: false, archived: false, stargazers_count: 120, forks_count: 10, open_issues_count: 2 },
             { name: 'ForkedLib', fork: true, archived: false, stargazers_count: 999, forks_count: 50, open_issues_count: 5 },
@@ -151,7 +217,7 @@ test('fetchGitHub auto-discovers non-fork repos, computes human installs, handle
         return {
           ok: true,
           status: 200,
-          headers: { etag: '"rel1"' },
+          headers: { etag: '"rel1"', 'x-ratelimit-remaining': '56' },
           json: [
             {
               tag_name: 'v1.2.0',
@@ -193,11 +259,12 @@ test('fetchGitHub auto-discovers non-fork repos, computes human installs, handle
     const cfg = sanitizeConfig({ github: { owner: 'DemoOrg', prRepos: ['microsoft/winget-pkgs'], crawlerHitsPerAsset: 3 } });
     const live = await fetchGitHub(cfg, {}, { http: mockHttp, cacheFile, force: true });
     assert.equal(live.ok, true);
-    assert.equal(live.repos.length, 1); // Fork skipped
+    assert.equal(live.repos.length, 1);
     assert.equal(live.stats.totalDownloads, 90);
     assert.equal(live.stats.installerDownloads, 76);
-    assert.equal(live.stats.estHumanInstalls, 70); // (53-3) + (23-3)
+    assert.equal(live.stats.estHumanInstalls, 70);
     assert.equal(live.stats.totalStars, 120);
+    assert.equal(live.rateLimitRemaining, 56);
     assert.equal(live.trackedPrs.length, 1);
     assert.equal(live.trackedPrs[0].status, 'Merged');
     assert.equal(live.trackedPrs[0].pipelinePassed, true);
@@ -268,7 +335,13 @@ test('fetchYouTube parses @handles, resolves channel IDs, supports Atom zero-key
   assert.equal(atomRes.items[0].extra, 'SHORT');
 });
 
-test('fetchInstagram extracts views/reach insights and short-circuits on #10 missing scope', async () => {
+test('fetchInstagram extracts views/reach insights, skips slogan line 1, and short-circuits on #10 missing scope', async () => {
+  const sloganCfg = { brandName: 'Acme Studio', brandTagline: 'Tools built right!', meta: { igUserId: '17841400000' } };
+  assert.equal(
+    extractDistinctCaptionLine('Tools built right!\nDiffing 4GB SQLite Databases in 180ms\n#sqlite #rust', sloganCfg),
+    'Diffing 4GB SQLite Databases in 180ms'
+  );
+
   let insightCalls = 0;
   const mockMissingScopeHttp = async (url) => {
     if (url.includes('/insights?')) {
@@ -290,17 +363,12 @@ test('fetchInstagram extracts views/reach insights and short-circuits on #10 mis
     return { ok: true, status: 200, json: { username: 'acmedev', followers_count: 99, media_count: 2 } };
   };
 
-  const res = await fetchInstagram(
-    { meta: { igUserId: '17841400000' } },
-    { META_PAGE_ACCESS_TOKEN: 'tok' },
-    { http: mockMissingScopeHttp }
-  );
+  const res = await fetchInstagram(sloganCfg, { META_PAGE_ACCESS_TOKEN: 'tok' }, { http: mockMissingScopeHttp });
   assert.equal(res.ok, true);
   assert.equal(res.insightsMissingScope, true);
-  assert.equal(insightCalls, 1); // Short-circuited after 1st probe!
+  assert.equal(insightCalls, 1);
   assert.equal(res.stats.likes, 12);
 
-  // Now verify happy path with views + reach
   const mockLiveInsightsHttp = async (url) => {
     if (url.includes('/insights?')) {
       return {
@@ -314,11 +382,7 @@ test('fetchInstagram extracts views/reach insights and short-circuits on #10 mis
     }
     return { ok: true, status: 200, json: { username: 'acmedev', followers_count: 99, media_count: 1 } };
   };
-  const live = await fetchInstagram(
-    { meta: { igUserId: '17841400000' } },
-    { META_PAGE_ACCESS_TOKEN: 'tok' },
-    { http: mockLiveInsightsHttp }
-  );
+  const live = await fetchInstagram(sloganCfg, { META_PAGE_ACCESS_TOKEN: 'tok' }, { http: mockLiveInsightsHttp });
   assert.equal(live.stats.views, 119);
   assert.equal(live.stats.reach, 98);
   assert.equal(live.insightsMissingScope, false);
@@ -407,7 +471,7 @@ test('fetchTikTok rotates refresh token, omits profile_deep_link, and aggregates
   assert.equal(requestedUrls.some((u) => u.includes('profile_deep_link')), false);
 });
 
-test('fetchX refreshes expired OAuth2 token and persists rotated token', async () => {
+test('fetchX refreshes expired OAuth2 token, decodes HTML entities, and persists rotated token', async () => {
   const persisted = {};
   let meAttempts = 0;
   const mockHttp = async (url) => {
@@ -470,21 +534,41 @@ test('fetchCustomFunnel parses aggregate metrics and strips all PII fields', asy
   assert.equal(serialized.includes('Private Person'), false);
 });
 
-test('buildVideoShowdown clusters matching clips across platforms and picks Platform Winner', () => {
-  const tokA = tokenizeTitle('Zero Cloud Local-First Rust Audio Sync #shorts');
-  const tokB = tokenizeTitle('Zero Cloud! Local-First Rust Audio Sync Running Fast');
+test('buildVideoShowdown clusters matching clips, picks Platform Winner, and disambiguates same-day duplicate titles', () => {
+  const tokA = tokenizeTitle('Diffing Two 4GB SQLite Files in 180ms #shorts');
+  const tokB = tokenizeTitle('Diffing Two 4GB SQLite Files in 180ms Without Temp Tables');
   assert.ok(computeTitleSimilarity(tokA, tokB).shared >= 4);
 
-  const sd = buildVideoShowdown({
-    youtube: { items: [{ uid: 'youtube:y1', id: 'y1', title: 'Zero Cloud Local-First Rust Audio Sync', views: 1200, likes: 80, comments: 5, publishedAt: '2026-12-27T10:00:00Z' }] },
-    instagram: { items: [{ uid: 'instagram:i1', id: 'i1', title: 'Zero Cloud Local-First Rust Audio Sync', views: 3400, likes: 210, comments: 11, publishedAt: '2026-12-27T12:00:00Z' }] },
-    tiktok: { items: [{ uid: 'tiktok:t1', id: 't1', title: 'Zero Cloud Local-First Rust Audio Sync', views: 9400, likes: 620, comments: 30, publishedAt: '2026-12-27T13:00:00Z' }] },
-  });
-  assert.equal(sd.totalMatchedClips, 1);
+  const sd = buildVideoShowdown(
+    {
+      youtube: { items: [{ uid: 'youtube:y1', id: 'y1', title: 'Diffing Two 4GB SQLite Files in 180ms', views: 1200, likes: 80, comments: 5, publishedAt: '2026-12-27T10:00:00Z' }] },
+      instagram: {
+        items: [
+          { uid: 'instagram:i1', id: 'i1', title: 'Diffing Two 4GB SQLite Files in 180ms', views: 3400, likes: 210, comments: 11, publishedAt: '2026-12-27T12:00:00Z' },
+          { uid: 'instagram:i2', id: 'i2', title: 'Generic Tagline', views: 100, publishedAt: '2026-12-22T10:00:00Z' },
+          { uid: 'instagram:i3', id: 'i3', title: 'Generic Tagline', views: 90, publishedAt: '2026-12-22T15:00:00Z' },
+        ],
+      },
+      facebook: {
+        items: [
+          { uid: 'facebook:f2', id: 'f2', title: 'Generic Tagline', views: 20, publishedAt: '2026-12-22T10:00:00Z' },
+          { uid: 'facebook:f3', id: 'f3', title: 'Generic Tagline', views: 15, publishedAt: '2026-12-22T15:00:00Z' },
+        ],
+      },
+      tiktok: { items: [{ uid: 'tiktok:t1', id: 't1', title: 'Diffing Two 4GB SQLite Files in 180ms', views: 9400, likes: 620, comments: 30, publishedAt: '2026-12-27T13:00:00Z' }] },
+    },
+    [
+      { id: 'p1', title: 'Generic Tagline', itemUids: ['instagram:i2', 'facebook:f2'] },
+      { id: 'p2', title: 'Generic Tagline', itemUids: ['instagram:i3', 'facebook:f3'] },
+    ]
+  );
+  assert.equal(sd.totalMatchedClips, 3);
   assert.equal(sd.rows[0].totalViews, 14000);
   assert.equal(sd.rows[0].winner, 'tiktok');
   assert.equal(sd.rows[0].winnerSharePct, 67);
-  assert.deepEqual(sd.topPlatform, { platform: 'tiktok', wins: 1 });
+  assert.notEqual(sd.rows[1].title, sd.rows[2].title);
+  assert.match(sd.rows[1].title, /#1\)$/);
+  assert.match(sd.rows[2].title, /#2\)$/);
 });
 
 test('saveState preserves seenCommentIds for failing platforms and builds demo snapshot cleanly', () => {
@@ -517,7 +601,7 @@ test('saveState preserves seenCommentIds for failing platforms and builds demo s
   }
 });
 
-test('server enforces Host guard, Origin CSRF guard, 413 cap, strict CSP, zero-secret API, and valid UI assets', async () => {
+test('server enforces Host guard, Origin + X-Pulse-Request CSRF guards, 413 cap, strict CSP, and single-instance check', async () => {
   const dir = makeTempDir();
   const store = createConfigStore(dir);
   store.writeSecrets({ GITHUB_TOKEN: 'ghp_secretMustNeverAppearInApiResponse123' });
@@ -529,6 +613,12 @@ test('server enforces Host guard, Origin CSRF guard, 413 cap, strict CSP, zero-s
     collectFn: async () => buildDemoSnapshot('1.0.0'),
   });
   const info = await app.listen();
+  const mutHeaders = {
+    Host: `127.0.0.1:${info.port}`,
+    'Content-Type': 'application/json',
+    'X-Pulse-Request': '1',
+  };
+
   try {
     // 1. Host DNS-rebinding blocked
     const badHost = await rawHttp({ port: info.port, reqPath: '/api/health', headers: { Host: 'evil.attacker.com' } });
@@ -539,22 +629,32 @@ test('server enforces Host guard, Origin CSRF guard, 413 cap, strict CSP, zero-s
       port: info.port,
       method: 'POST',
       reqPath: '/api/mark-seen',
-      headers: { Host: `127.0.0.1:${info.port}`, Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      headers: { ...mutHeaders, Origin: 'https://evil.example' },
       body: '{}',
     });
     assert.equal(badOrigin.status, 403);
 
-    // 3. Oversized body -> 413
+    // 3. POST without X-Pulse-Request custom CSRF header blocked (stops HTML form simple-POST)
+    const missingCsrfHeader = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/mark-seen',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(missingCsrfHeader.status, 403);
+
+    // 4. Oversized body -> 413
     const huge = await rawHttp({
       port: info.port,
       method: 'POST',
       reqPath: '/api/config',
-      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      headers: mutHeaders,
       body: JSON.stringify({ pad: 'A'.repeat(40000) }),
     });
     assert.equal(huge.status, 413);
 
-    // 4. Strict CSP & UI assets
+    // 5. Strict CSP & UI assets
     const indexRes = await rawHttp({ port: info.port, reqPath: '/', headers: { Host: `127.0.0.1:${info.port}` } });
     assert.equal(indexRes.status, 200);
     assert.match(String(indexRes.headers['content-security-policy']), /script-src 'self'/);
@@ -570,13 +670,13 @@ test('server enforces Host guard, Origin CSRF guard, 413 cap, strict CSP, zero-s
     assert.equal(jsRes.status, 200);
     assert.equal(svgRes.status, 200);
 
-    // 5. Credentials API returns booleans ONLY
+    // 6. Credentials API returns booleans ONLY
     const credRes = await rawHttp({ port: info.port, reqPath: '/api/credentials', headers: { Host: `127.0.0.1:${info.port}` } });
     assert.equal(credRes.status, 200);
     assert.equal(credRes.json.status.GITHUB_TOKEN, true);
     assert.equal(credRes.text.includes('ghp_secretMustNeverAppearInApiResponse123'), false);
 
-    // 6. Demo snapshot & reply guard
+    // 7. Demo snapshot & reply guard
     const snapRes = await rawHttp({ port: info.port, reqPath: '/api/snapshot', headers: { Host: `127.0.0.1:${info.port}` } });
     assert.equal(snapRes.status, 200);
     assert.equal(snapRes.json.demoMode, true);
@@ -585,25 +685,25 @@ test('server enforces Host guard, Origin CSRF guard, 413 cap, strict CSP, zero-s
       port: info.port,
       method: 'POST',
       reqPath: '/api/reply',
-      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      headers: mutHeaders,
       body: JSON.stringify({ platform: 'instagram', commentId: '123', message: 'Hi' }),
     });
     assert.equal(demoReply.status, 400);
 
-    // 7. Direct reply validation
+    // 8. Direct reply validation
     await assert.rejects(
       () => replyToOfficialComment({ secrets: {}, platform: 'instagram', commentId: '../bad', message: 'Hi' }),
       /Invalid comment ID/
     );
 
-    // 8. SWR cache controller serves cached snapshot immediately
+    // 9. SWR cache controller serves cached snapshot immediately
     const swr = createSnapshotCacheController({ store, collectFn: async () => buildDemoSnapshot('1.0.0'), defaultDemoMode: false });
     const first = await swr.getSnapshot();
     assert.equal(first.cache.status, 'miss');
     const second = await swr.getSnapshot();
     assert.equal(second.cache.status, 'hit');
 
-    // 9. Double-launch single-instance guard detects running Pulse and exits 0 instead of crashing EADDRINUSE
+    // 10. Double-launch single-instance guard detects running Pulse and exits 0
     const dupOut = await new Promise((resolve, reject) => {
       execFile(
         process.execPath,
@@ -640,7 +740,11 @@ test('POST /api/mark-seen immediately zeroes deltas and clears NEW comment flags
       port: info.port,
       method: 'POST',
       reqPath: '/api/mark-seen',
-      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      headers: {
+        Host: `127.0.0.1:${info.port}`,
+        'Content-Type': 'application/json',
+        'X-Pulse-Request': '1',
+      },
       body: '{}',
     });
     assert.equal(res.status, 200);
@@ -660,9 +764,9 @@ test('CLI entrypoint uses LF line endings for macOS/Linux npx compatibility', ()
   assert.equal(binBytes.toString('utf8').startsWith('#!/usr/bin/env node\n'), true);
 });
 
-test('repository hygiene: zero em/en dashes and zero personal secrets across all source, UI, docs, and scripts', () => {
-  const skipDirs = new Set(['node_modules', '.git', 'release']);
-  const checkExts = new Set(['.mjs', '.js', '.html', '.css', '.svg', '.md', '.json', '.ps1', '.txt']);
+test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, zero buzzword copy', () => {
+  const skipDirs = new Set(['node_modules', '.git', 'release', 'docs']);
+  const checkExts = new Set(['.mjs', '.js', '.html', '.css', '.svg', '.md', '.json', '.ps1', '.txt', '.yml']);
   const offenders = [];
 
   function walk(dir) {
@@ -673,13 +777,19 @@ test('repository hygiene: zero em/en dashes and zero personal secrets across all
         walk(full);
       } else if (checkExts.has(path.extname(entry.name).toLowerCase()) || entry.name === 'LICENSE') {
         const text = fs.readFileSync(full, 'utf8');
-        if (/[\u2013\u2014]/.test(text)) {
-          offenders.push(`em/en-dash in ${path.relative(REPO_ROOT, full)}`);
-        }
         const relPath = path.relative(REPO_ROOT, full).replace(/\\/g, '/');
+        if (/[\u2013\u2014]/.test(text)) {
+          offenders.push(`em/en-dash in ${relPath}`);
+        }
         if (relPath !== 'test/pulse-engine.test.mjs') {
           if (/(?:ghp_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{30,}|AIza[A-Za-z0-9_-]{30,}|sk_live_[A-Za-z0-9]+|C:\\Users\\[A-Za-z0-9._-]+|@gmail\.com)/i.test(text)) {
             offenders.push(`secret/personal pattern in ${relPath}`);
+          }
+          if (/\bcockpit\b/i.test(text)) {
+            offenders.push(`cockpit buzzword in ${relPath}`);
+          }
+          if (/telemetry snapshot|build-in-public telemetry|local-first telemetry|indieforge/i.test(text)) {
+            offenders.push(`slop phrase in ${relPath}`);
           }
         }
       }

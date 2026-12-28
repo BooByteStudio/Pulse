@@ -1,7 +1,4 @@
-/**
- * BooByte Pulse - Optional BYOK X (Twitter) API v2 Provider
- * Supports OAuth 2.0 PKCE bearer tokens with single-flight rotating refresh persistence.
- */
+// Optional BYOK X API v2 OAuth 2.0 provider with rotating refresh-token persistence.
 import { httpRequest, safeNum } from '../http-client.mjs';
 
 function decodeHtmlEntities(str) {
