@@ -1,0 +1,19 @@
+# Runtime & local state
+node_modules/
+.env
+.env.*
+*.log
+*.tmp
+dist/
+release/
+*.tgz
+*.exe
+*.zip
+pulse.config.json
+credentials.vault.json
+state.json
+github-cache.json
+snapshot-cache.json
+last-notified.json
+.DS_Store
+Thumbs.db

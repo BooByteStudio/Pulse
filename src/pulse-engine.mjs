@@ -1,0 +1,476 @@
+/**
+ * BooByte Pulse - Main Local-First Parallel Aggregator, SWR Cache & Reply Router
+ * Pure Node.js ESM, zero external dependencies, 100% official APIs only.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { httpRequest, safeNum, safeTime, withSourceTimeout } from './http-client.mjs';
+import { fetchGitHub } from './providers/github.mjs';
+import { fetchPackages } from './providers/packages.mjs';
+import { fetchYouTube } from './providers/youtube.mjs';
+import { fetchInstagram, fetchFacebook } from './providers/meta.mjs';
+import { fetchTikTok } from './providers/tiktok.mjs';
+import { fetchX, getXAccessToken } from './providers/x.mjs';
+import { fetchCustomFunnel } from './providers/custom-funnel.mjs';
+import { buildVideoShowdown } from './video-showdown.mjs';
+import { buildDemoSnapshot } from './demo-data.mjs';
+
+export const PULSE_VERSION = '1.0.0';
+export const DEFAULT_SOURCE_TIMEOUT_MS = 4500;
+export const DEFAULT_SNAPSHOT_FRESH_TTL_MS = 15000;
+
+export function loadState(statePath) {
+  try {
+    if (!statePath || !fs.existsSync(statePath)) return null;
+    return JSON.parse(fs.readFileSync(statePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
+export function saveState(snapshot, statePath) {
+  if (!statePath) return null;
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  const prevState = loadState(statePath);
+
+  const failedPrefixes = new Set(
+    Object.entries(snapshot.platforms || {})
+      .filter(([, p]) => p && !p.ok && !p.unconfigured)
+      .map(([k]) => `${k}:`)
+  );
+  const preservedSeen = Array.isArray(prevState?.seenCommentIds)
+    ? prevState.seenCommentIds.filter((uid) => [...failedPrefixes].some((prefix) => String(uid).startsWith(prefix)))
+    : [];
+  const seenCommentIds = [...new Set([...(snapshot.comments || []).map((c) => c.uid), ...preservedSeen])];
+
+  const gh = snapshot.platforms?.github;
+  const totalDownloads = gh?.stats?.totalDownloads ?? snapshot.totals?.githubDownloads ?? 0;
+  const installerDownloads = gh?.stats?.installerDownloads ?? snapshot.totals?.githubInstallerDownloads ?? 0;
+  const estHumanInstalls = gh?.stats?.estHumanInstalls ?? snapshot.totals?.githubHumanInstalls ?? 0;
+  const byRepo = {};
+  for (const r of gh?.repos || []) {
+    if (!r?.repo) continue;
+    byRepo[r.repo] = {
+      raw: safeNum(r.totalDownloads),
+      installer: safeNum(r.installerDownloads),
+      human: safeNum(r.estHumanInstalls),
+      latestTag: String(r.latestTag || '-'),
+    };
+  }
+  const prevHist = Array.isArray(prevState?.github?.history) ? prevState.github.history : [];
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const nextHist = prevHist.filter((h) => h && h.date && h.date !== todayKey);
+  nextHist.push({ date: todayKey, raw: totalDownloads, installer: installerDownloads, human: estHumanInstalls, byRepo });
+  nextHist.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+  const state = {
+    savedAt: new Date().toISOString(),
+    totals: snapshot.totals,
+    seenCommentIds,
+    github: {
+      totalDownloads,
+      installerDownloads,
+      estHumanInstalls,
+      totalStars: gh?.stats?.totalStars ?? snapshot.totals?.githubStars ?? 0,
+      byRepo,
+      history: nextHist.slice(-14),
+    },
+    revenue: {
+      ordersCount: snapshot.funnel?.ordersCount ?? snapshot.totals?.revenueOrders ?? 0,
+      grossRevenueCents: snapshot.funnel?.grossRevenueCents ?? snapshot.totals?.revenueCents ?? 0,
+    },
+  };
+  fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  return state;
+}
+
+export function loadSnapshotCache(cacheFile) {
+  try {
+    if (!cacheFile || !fs.existsSync(cacheFile)) return null;
+    const raw = JSON.parse(fs.readFileSync(cacheFile, 'utf8').replace(/^\uFEFF/, ''));
+    if (!raw?.snapshot || raw.snapshot.ok !== true) return null;
+    return { savedAtMs: safeNum(raw.savedAtMs), snapshot: raw.snapshot };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSnapshotCache(snapshot, cacheFile) {
+  if (!cacheFile || !snapshot || snapshot.ok !== true) return;
+  try {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    fs.writeFileSync(
+      cacheFile,
+      JSON.stringify({ schemaVersion: 1, savedAtMs: Date.now(), snapshot }, null, 2) + '\n',
+      'utf8'
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function collectSnapshot({
+  store,
+  config: configOverride,
+  secrets: secretsOverride,
+  prevState: prevStateOverride,
+  http = httpRequest,
+  forceGithub = false,
+  sourceTimeoutMs = DEFAULT_SOURCE_TIMEOUT_MS,
+  demoMode = false,
+} = {}) {
+  if (demoMode) {
+    return buildDemoSnapshot(PULSE_VERSION);
+  }
+
+  const config = configOverride || store?.loadConfig();
+  const secrets = secretsOverride || store?.readSecrets() || {};
+  const prevState = prevStateOverride !== undefined ? prevStateOverride : loadState(store?.statePath);
+  const persistSecret = store ? (updates) => store.writeSecrets(updates) : null;
+  const seenSet = new Set(Array.isArray(prevState?.seenCommentIds) ? prevState.seenCommentIds : []);
+  const timeoutMs = safeNum(sourceTimeoutMs) || DEFAULT_SOURCE_TIMEOUT_MS;
+
+  const [ghRes, pkgRes, ytRes, igRes, fbRes, ttRes, xRes] = await Promise.allSettled([
+    withSourceTimeout(
+      fetchGitHub(config, secrets, {
+        http,
+        prevState,
+        force: Boolean(forceGithub),
+        cacheFile: store?.githubCachePath || null,
+        timeoutMs,
+      }),
+      timeoutMs,
+      'GitHub Releases'
+    ),
+    withSourceTimeout(fetchPackages(config, { http, timeoutMs }), timeoutMs, 'Package Registries'),
+    withSourceTimeout(fetchYouTube(config, secrets, { http, timeoutMs }), timeoutMs, 'YouTube'),
+    withSourceTimeout(fetchInstagram(config, secrets, { http, timeoutMs }), timeoutMs, 'Instagram'),
+    withSourceTimeout(fetchFacebook(config, secrets, { http, timeoutMs }), timeoutMs, 'Facebook Page'),
+    withSourceTimeout(fetchTikTok(config, secrets, { http, persistSecret, timeoutMs }), timeoutMs, 'TikTok'),
+    withSourceTimeout(fetchX(config, secrets, { http, persistSecret, timeoutMs }), timeoutMs, 'X / Twitter'),
+  ]);
+
+  const unpack = (res, label) => {
+    if (res.status === 'fulfilled') return res.value;
+    return {
+      ok: false,
+      timedOut: Boolean(res.reason?.timedOut),
+      label,
+      error: res.reason?.message || 'Request failed',
+      stats: { followers: 0, views: 0, likes: 0, comments: 0, posts: 0 },
+      items: [],
+      comments: [],
+    };
+  };
+
+  const github = unpack(ghRes, 'GitHub Releases');
+  const packages = pkgRes.status === 'fulfilled'
+    ? pkgRes.value
+    : { ok: false, configured: false, label: 'Package Registries', stats: { totalMonthlyDownloads: 0, totalWeeklyDownloads: 0, totalDockerPulls: 0, packageCount: 0 }, items: [] };
+  const youtube = unpack(ytRes, 'YouTube');
+  const instagram = unpack(igRes, 'Instagram');
+  const facebook = unpack(fbRes, 'Facebook Page');
+  const tiktok = unpack(ttRes, 'TikTok');
+  const x = unpack(xRes, 'X / Twitter');
+
+  const funnel = await withSourceTimeout(
+    fetchCustomFunnel(config, github, { http, timeoutMs }),
+    timeoutMs,
+    'Custom Funnel'
+  ).catch(() => ({
+    ok: false,
+    configured: Boolean(config?.funnel?.url),
+    zeroPii: true,
+    label: config?.funnel?.label || 'Store & Funnel',
+    ordersCount: 0,
+    grossRevenueCents: 0,
+    grossRevenueFormatted: '$0.00',
+    checkoutClicks: 0,
+    overallConversionPct: 0,
+    products: [],
+  }));
+
+  const platforms = { youtube, instagram, facebook, tiktok, x, github };
+  const showdown = buildVideoShowdown(platforms, config?.showdown?.pinnedGroups || []);
+
+  const allComments = [
+    ...(youtube.comments || []),
+    ...(instagram.comments || []),
+    ...(facebook.comments || []),
+    ...(x.comments || []),
+  ]
+    .map((c) => ({
+      ...c,
+      isNew: prevState ? !seenSet.has(c.uid) && !c.isOwner : false,
+    }))
+    .sort((a, b) => safeTime(b.createdAt) - safeTime(a.createdAt));
+
+  const totals = {
+    views:
+      safeNum(youtube.stats?.views) +
+      safeNum(instagram.stats?.views) +
+      safeNum(facebook.stats?.views) +
+      safeNum(tiktok.stats?.views) +
+      safeNum(x.stats?.views),
+    likes:
+      safeNum(youtube.stats?.likes) +
+      safeNum(instagram.stats?.likes) +
+      safeNum(facebook.stats?.likes) +
+      safeNum(tiktok.stats?.likes) +
+      safeNum(x.stats?.likes),
+    comments: allComments.filter((c) => !c.isOwner).length,
+    followers:
+      safeNum(youtube.stats?.followers) +
+      safeNum(instagram.stats?.followers) +
+      safeNum(facebook.stats?.followers) +
+      safeNum(tiktok.stats?.followers) +
+      safeNum(x.stats?.followers) +
+      safeNum(github.stats?.followers),
+    githubDownloads: safeNum(github.stats?.totalDownloads),
+    githubInstallerDownloads: safeNum(github.stats?.installerDownloads),
+    githubHumanInstalls: safeNum(github.stats?.estHumanInstalls),
+    githubStars: safeNum(github.stats?.totalStars),
+    packageMonthlyDownloads: safeNum(packages.stats?.totalMonthlyDownloads),
+    revenueOrders: safeNum(funnel.ordersCount),
+    revenueCents: safeNum(funnel.grossRevenueCents),
+  };
+
+  const deltas = prevState
+    ? {
+        views: totals.views - safeNum(prevState.totals?.views),
+        likes: totals.likes - safeNum(prevState.totals?.likes),
+        comments: allComments.filter((c) => c.isNew).length,
+        followers: totals.followers - safeNum(prevState.totals?.followers),
+        githubDownloads:
+          prevState.totals?.githubDownloads !== undefined || prevState.github?.totalDownloads !== undefined
+            ? totals.githubDownloads - safeNum(prevState.totals?.githubDownloads ?? prevState.github?.totalDownloads)
+            : 0,
+        githubInstallerDownloads:
+          prevState.totals?.githubInstallerDownloads !== undefined || prevState.github?.installerDownloads !== undefined
+            ? totals.githubInstallerDownloads - safeNum(prevState.totals?.githubInstallerDownloads ?? prevState.github?.installerDownloads)
+            : 0,
+        githubHumanInstalls:
+          prevState.totals?.githubHumanInstalls !== undefined || prevState.github?.estHumanInstalls !== undefined
+            ? totals.githubHumanInstalls - safeNum(prevState.totals?.githubHumanInstalls ?? prevState.github?.estHumanInstalls)
+            : 0,
+        githubStars:
+          prevState.totals?.githubStars !== undefined || prevState.github?.totalStars !== undefined
+            ? totals.githubStars - safeNum(prevState.totals?.githubStars ?? prevState.github?.totalStars)
+            : 0,
+        revenueOrders:
+          prevState.totals?.revenueOrders !== undefined || prevState.revenue?.ordersCount !== undefined
+            ? totals.revenueOrders - safeNum(prevState.totals?.revenueOrders ?? prevState.revenue?.ordersCount)
+            : 0,
+        revenueCents:
+          prevState.totals?.revenueCents !== undefined || prevState.revenue?.grossRevenueCents !== undefined
+            ? totals.revenueCents - safeNum(prevState.totals?.revenueCents ?? prevState.revenue?.grossRevenueCents)
+            : 0,
+      }
+    : {
+        views: 0,
+        likes: 0,
+        comments: 0,
+        followers: 0,
+        githubDownloads: 0,
+        githubInstallerDownloads: 0,
+        githubHumanInstalls: 0,
+        githubStars: 0,
+        revenueOrders: 0,
+        revenueCents: 0,
+      };
+
+  const hasNewActivity =
+    deltas.comments > 0 ||
+    deltas.likes > 0 ||
+    deltas.followers > 0 ||
+    deltas.githubDownloads > 0 ||
+    deltas.githubStars > 0 ||
+    deltas.revenueOrders > 0 ||
+    deltas.views >= 10;
+
+  const quickLinks = [];
+  if (config?.github?.owner) {
+    quickLinks.push({ label: `GitHub @${config.github.owner}`, url: `https://github.com/${encodeURIComponent(config.github.owner)}` });
+  }
+  if (youtube.channelId) {
+    quickLinks.push({ label: 'YouTube Studio Comments', url: youtube.url });
+    quickLinks.push({ label: 'YouTube Held Comments', url: youtube.heldUrl });
+  }
+  if (config?.meta?.fbPageId || config?.meta?.igUserId) {
+    quickLinks.push({ label: 'Meta Business Inbox', url: 'https://business.facebook.com/latest/inbox/all' });
+  }
+  if (config?.tiktok?.handle || secrets.TIKTOK_REFRESH_TOKEN) {
+    quickLinks.push({ label: 'TikTok Studio', url: 'https://www.tiktok.com/tiktokstudio/comment' });
+  }
+  if (config?.x?.handle || secrets.X_OAUTH2_ACCESS_TOKEN || secrets.X_OAUTH2_REFRESH_TOKEN) {
+    quickLinks.push({ label: 'X Notifications', url: 'https://x.com/notifications' });
+  }
+
+  return {
+    ok: true,
+    demoMode: false,
+    version: PULSE_VERSION,
+    brandName: config?.brandName || 'My Studio',
+    brandTagline: config?.brandTagline || 'Local-first indie analytics',
+    needsOnboarding: store ? !store.hasAnySourceConfigured(config) && !config?.ui?.onboardingCompleted : false,
+    checkedAt: new Date().toISOString(),
+    hasBaseline: Boolean(prevState),
+    baselineSavedAt: prevState?.savedAt || null,
+    hasNewActivity,
+    totals,
+    deltas,
+    platforms,
+    packages,
+    funnel,
+    showdown,
+    comments: allComments,
+    quickLinks,
+  };
+}
+
+export function createSnapshotCacheController({
+  store,
+  collectFn = collectSnapshot,
+  freshTtlMs = DEFAULT_SNAPSHOT_FRESH_TTL_MS,
+  defaultDemoMode = false,
+} = {}) {
+  let demoMode = Boolean(defaultDemoMode);
+  let cachedEntry = demoMode ? null : loadSnapshotCache(store?.snapshotCachePath);
+  let refreshPromise = null;
+
+  function setDemoMode(enabled) {
+    demoMode = Boolean(enabled);
+    if (!demoMode) {
+      cachedEntry = loadSnapshotCache(store?.snapshotCachePath);
+    }
+  }
+
+  function isDemoMode() {
+    return demoMode;
+  }
+
+  function invalidate() {
+    cachedEntry = null;
+  }
+
+  async function runRefresh({ forceGithub = false } = {}) {
+    if (demoMode) {
+      return buildDemoSnapshot(PULSE_VERSION);
+    }
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      const snap = await collectFn({ store, forceGithub });
+      if (snap.ok && !snap.hasBaseline && !snap.needsOnboarding && store?.statePath) {
+        saveState(snap, store.statePath);
+        snap.hasBaseline = true;
+      }
+      if (snap.ok && store?.snapshotCachePath) {
+        saveSnapshotCache(snap, store.snapshotCachePath);
+      }
+      cachedEntry = { savedAtMs: Date.now(), snapshot: snap };
+      return snap;
+    })().finally(() => {
+      refreshPromise = null;
+    });
+    return refreshPromise;
+  }
+
+  async function getSnapshot({ force = false } = {}) {
+    if (demoMode) {
+      return { ...buildDemoSnapshot(PULSE_VERSION), cache: { status: 'demo', revalidating: false } };
+    }
+    if (force) {
+      const fresh = await runRefresh({ forceGithub: true });
+      return { ...fresh, cache: { status: 'refreshed', revalidating: false } };
+    }
+    if (cachedEntry?.snapshot) {
+      const ageMs = Math.max(0, Date.now() - cachedEntry.savedAtMs);
+      const isFresh = ageMs < freshTtlMs;
+      if (!isFresh) {
+        runRefresh({ forceGithub: false }).catch(() => {});
+      }
+      return {
+        ...cachedEntry.snapshot,
+        cache: { status: isFresh ? 'hit' : 'stale', ageMs, revalidating: !isFresh || Boolean(refreshPromise) },
+      };
+    }
+    const fresh = await runRefresh({ forceGithub: false });
+    return { ...fresh, cache: { status: 'miss', revalidating: false } };
+  }
+
+  return {
+    getSnapshot,
+    runRefresh,
+    invalidate,
+    setDemoMode,
+    isDemoMode,
+    hasCachedSnapshot: () => Boolean(cachedEntry?.snapshot),
+  };
+}
+
+function badInput(msg) {
+  return Object.assign(new Error(msg), { statusCode: 400 });
+}
+
+export async function replyToOfficialComment({ store, secrets: secretsOverride, platform, commentId, message, http = httpRequest }) {
+  const cleanMsg = String(message || '').trim().slice(0, 1000);
+  const cid = String(commentId || '').trim();
+  if (!cleanMsg) throw badInput('Reply text cannot be empty.');
+  if (!cid || !/^[a-zA-Z0-9_.-]+$/.test(cid)) throw badInput('Invalid comment ID.');
+
+  const secrets = secretsOverride || store?.readSecrets() || {};
+  const persistSecret = store ? (u) => store.writeSecrets(u) : null;
+  const metaToken = String(secrets.META_PAGE_ACCESS_TOKEN || '').trim();
+
+  if (platform === 'instagram') {
+    if (!metaToken) throw new Error('META_PAGE_ACCESS_TOKEN not configured in local vault.');
+    const body = new URLSearchParams({ message: cleanMsg, access_token: metaToken }).toString();
+    const res = await http(`https://graph.facebook.com/v22.0/${encodeURIComponent(cid)}/replies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      timeoutMs: 12000,
+    });
+    if (!res.ok) throw new Error(res.json?.error?.message || `Instagram reply HTTP ${res.status}`);
+    return { ok: true, replyId: res.json?.id || null };
+  }
+
+  if (platform === 'facebook') {
+    if (!metaToken) throw new Error('META_PAGE_ACCESS_TOKEN not configured in local vault.');
+    const body = new URLSearchParams({ message: cleanMsg, access_token: metaToken }).toString();
+    const res = await http(`https://graph.facebook.com/v22.0/${encodeURIComponent(cid)}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      timeoutMs: 12000,
+    });
+    if (!res.ok) throw new Error(res.json?.error?.message || `Facebook reply HTTP ${res.status}`);
+    return { ok: true, replyId: res.json?.id || null };
+  }
+
+  if (platform === 'x') {
+    if (!/^\d+$/.test(cid)) throw badInput('Invalid X post ID (expected numeric tweet ID).');
+    let xToken = await getXAccessToken(secrets, { forceRefresh: false, http, persistSecret });
+    if (!xToken) throw new Error('X OAuth2 credentials not configured in local vault.');
+    const payload = JSON.stringify({ text: cleanMsg.slice(0, 280), reply: { in_reply_to_tweet_id: cid } });
+    let res = await http('https://api.x.com/2/tweets', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${xToken}`, 'Content-Type': 'application/json' },
+      body: payload,
+      timeoutMs: 12000,
+    });
+    if (res.status === 401 && secrets.X_CLIENT_ID && secrets.X_CLIENT_SECRET && secrets.X_OAUTH2_REFRESH_TOKEN) {
+      xToken = await getXAccessToken(secrets, { forceRefresh: true, http, persistSecret });
+      res = await http('https://api.x.com/2/tweets', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${xToken}`, 'Content-Type': 'application/json' },
+        body: payload,
+        timeoutMs: 12000,
+      });
+    }
+    if (!res.ok) throw new Error(res.json?.detail || res.json?.title || `X reply HTTP ${res.status}`);
+    return { ok: true, replyId: res.json?.data?.id || null };
+  }
+
+  throw badInput(`Direct API reply is not enabled for platform "${platform}".`);
+}

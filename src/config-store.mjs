@@ -1,0 +1,348 @@
+/**
+ * BooByte Pulse - Cross-Platform Config Store & Encrypted Local Credential Vault
+ * Zero external dependencies. Never prints or returns raw secret values via API.
+ */
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+
+export const CREDENTIAL_KEYS = [
+  'GITHUB_TOKEN',
+  'YOUTUBE_DATA_API_KEY',
+  'META_PAGE_ACCESS_TOKEN',
+  'TIKTOK_CLIENT_KEY',
+  'TIKTOK_CLIENT_SECRET',
+  'TIKTOK_REFRESH_TOKEN',
+  'TIKTOK_ACCESS_TOKEN',
+  'X_CLIENT_ID',
+  'X_CLIENT_SECRET',
+  'X_OAUTH2_ACCESS_TOKEN',
+  'X_OAUTH2_REFRESH_TOKEN',
+];
+
+const CREDENTIAL_KEY_SET = new Set(CREDENTIAL_KEYS);
+
+export function resolveDefaultDataDir() {
+  if (process.env.BOOBYTE_PULSE_DATA_DIR && process.env.BOOBYTE_PULSE_DATA_DIR.trim()) {
+    return path.resolve(process.env.BOOBYTE_PULSE_DATA_DIR.trim());
+  }
+  if (process.platform === 'win32') {
+    const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(base, 'BooBytePulse');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'BooBytePulse');
+  }
+  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(xdg, 'boobyte-pulse');
+}
+
+export function createDefaultConfig() {
+  return {
+    schemaVersion: 1,
+    brandName: 'My Studio',
+    brandTagline: 'Local-first indie analytics',
+    github: {
+      owner: '',
+      repos: [],
+      prRepos: [],
+      crawlerHitsPerAsset: 3,
+    },
+    packages: {
+      npm: [],
+      pypi: [],
+      docker: [],
+    },
+    youtube: {
+      channelInput: '',
+      channelId: '',
+      handle: '',
+    },
+    meta: {
+      fbPageId: '',
+      igUserId: '',
+      igHandle: '',
+      fbPageUrl: '',
+    },
+    tiktok: {
+      handle: '',
+    },
+    x: {
+      handle: '',
+    },
+    funnel: {
+      url: '',
+      label: 'Store & Funnel',
+    },
+    showdown: {
+      pinnedGroups: [],
+    },
+    ui: {
+      flexWatermark: true,
+      onboardingCompleted: false,
+    },
+  };
+}
+
+function cleanStr(val, maxLen = 200) {
+  return String(val ?? '').trim().slice(0, maxLen);
+}
+
+function cleanStrArray(val, maxItems = 20, maxLen = 100) {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of val) {
+    const s = cleanStr(raw, maxLen);
+    if (!s) continue;
+    const key = s.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function sanitizeConfig(input = {}) {
+  const def = createDefaultConfig();
+  const src = input && typeof input === 'object' ? input : {};
+  const gh = src.github && typeof src.github === 'object' ? src.github : {};
+  const pkg = src.packages && typeof src.packages === 'object' ? src.packages : {};
+  const yt = src.youtube && typeof src.youtube === 'object' ? src.youtube : {};
+  const meta = src.meta && typeof src.meta === 'object' ? src.meta : {};
+  const tt = src.tiktok && typeof src.tiktok === 'object' ? src.tiktok : {};
+  const x = src.x && typeof src.x === 'object' ? src.x : {};
+  const fn = src.funnel && typeof src.funnel === 'object' ? src.funnel : {};
+  const sd = src.showdown && typeof src.showdown === 'object' ? src.showdown : {};
+  const ui = src.ui && typeof src.ui === 'object' ? src.ui : {};
+
+  const crawlerHits = Number(gh.crawlerHitsPerAsset);
+  const pinnedGroups = Array.isArray(sd.pinnedGroups)
+    ? sd.pinnedGroups
+        .filter((g) => g && typeof g === 'object' && Array.isArray(g.itemUids) && g.itemUids.length >= 2)
+        .slice(0, 50)
+        .map((g, idx) => ({
+          id: cleanStr(g.id || `pin-${idx + 1}`, 64),
+          title: cleanStr(g.title || 'Pinned Video Group', 100),
+          itemUids: cleanStrArray(g.itemUids, 10, 120),
+        }))
+    : [];
+
+  const rawFunnelUrl = cleanStr(fn.url, 300);
+  const safeFunnelUrl = /^https?:\/\//i.test(rawFunnelUrl) ? rawFunnelUrl : '';
+  const rawFbUrl = cleanStr(meta.fbPageUrl, 300);
+  const safeFbUrl = /^https?:\/\//i.test(rawFbUrl) ? rawFbUrl : '';
+
+  return {
+    schemaVersion: 1,
+    brandName: cleanStr(src.brandName, 60) || def.brandName,
+    brandTagline: cleanStr(src.brandTagline, 120) || def.brandTagline,
+    github: {
+      owner: cleanStr(gh.owner, 60).replace(/^@+/, ''),
+      repos: cleanStrArray(gh.repos, 20, 100),
+      prRepos: cleanStrArray(gh.prRepos, 10, 120).filter((r) => /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(r)),
+      crawlerHitsPerAsset: Number.isFinite(crawlerHits) && crawlerHits >= 0 && crawlerHits <= 20
+        ? Math.round(crawlerHits)
+        : 3,
+    },
+    packages: {
+      npm: cleanStrArray(pkg.npm, 15, 120),
+      pypi: cleanStrArray(pkg.pypi, 15, 120),
+      docker: cleanStrArray(pkg.docker, 15, 120),
+    },
+    youtube: {
+      channelInput: cleanStr(yt.channelInput, 160),
+      channelId: cleanStr(yt.channelId, 48),
+      handle: cleanStr(yt.handle, 80),
+    },
+    meta: {
+      fbPageId: cleanStr(meta.fbPageId, 64),
+      igUserId: cleanStr(meta.igUserId, 64),
+      igHandle: cleanStr(meta.igHandle, 80),
+      fbPageUrl: safeFbUrl,
+    },
+    tiktok: {
+      handle: cleanStr(tt.handle, 80),
+    },
+    x: {
+      handle: cleanStr(x.handle, 80),
+    },
+    funnel: {
+      url: safeFunnelUrl,
+      label: cleanStr(fn.label, 60) || def.funnel.label,
+    },
+    showdown: {
+      pinnedGroups,
+    },
+    ui: {
+      flexWatermark: ui.flexWatermark !== false,
+      onboardingCompleted: Boolean(ui.onboardingCompleted),
+    },
+  };
+}
+
+function lockFilePermissions(filePath) {
+  try {
+    if (process.platform === 'win32') {
+      const userId = `${process.env.USERDOMAIN || ''}\\${process.env.USERNAME || ''}`.replace(/^\\/, '');
+      if (userId) {
+        execFileSync(
+          'icacls.exe',
+          [filePath, '/inheritance:r', '/grant:r', 'NT AUTHORITY\\SYSTEM:F', `${userId}:F`],
+          { stdio: 'ignore' }
+        );
+      }
+    } else {
+      fs.chmodSync(filePath, 0o600);
+    }
+  } catch {
+    // Non-fatal if restricted environment blocks icacls/chmod
+  }
+}
+
+function writeFileAtomic(filePath, content, { lockPerms = false } = {}) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpPath, filePath);
+  if (lockPerms) lockFilePermissions(filePath);
+}
+
+export function createConfigStore(dataDir = resolveDefaultDataDir()) {
+  const rootDir = path.resolve(dataDir);
+  const configPath = path.join(rootDir, 'pulse.config.json');
+  const vaultPath = path.join(rootDir, 'credentials.vault.json');
+  const keyPath = path.join(rootDir, '.vault.key');
+  const statePath = path.join(rootDir, 'state.json');
+  const githubCachePath = path.join(rootDir, 'github-cache.json');
+  const snapshotCachePath = path.join(rootDir, 'snapshot-cache.json');
+
+  function getOrCreateMasterKey() {
+    fs.mkdirSync(rootDir, { recursive: true });
+    if (fs.existsSync(keyPath)) {
+      const hex = fs.readFileSync(keyPath, 'utf8').trim();
+      if (/^[0-9a-f]{64}$/i.test(hex)) {
+        return Buffer.from(hex, 'hex');
+      }
+    }
+    const key = crypto.randomBytes(32);
+    writeFileAtomic(keyPath, key.toString('hex') + '\n', { lockPerms: true });
+    return key;
+  }
+
+  function loadConfig() {
+    try {
+      if (!fs.existsSync(configPath)) return createDefaultConfig();
+      const raw = JSON.parse(fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, ''));
+      return sanitizeConfig(raw);
+    } catch {
+      return createDefaultConfig();
+    }
+  }
+
+  function saveConfig(nextConfig) {
+    const clean = sanitizeConfig(nextConfig);
+    writeFileAtomic(configPath, JSON.stringify(clean, null, 2) + '\n');
+    return clean;
+  }
+
+  function readSecrets() {
+    try {
+      if (!fs.existsSync(vaultPath)) return {};
+      const envelope = JSON.parse(fs.readFileSync(vaultPath, 'utf8').replace(/^\uFEFF/, ''));
+      if (envelope?.alg !== 'aes-256-gcm' || !envelope.iv || !envelope.tag || !envelope.ciphertext) {
+        return {};
+      }
+      const key = getOrCreateMasterKey();
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(envelope.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'));
+      const plain = Buffer.concat([
+        decipher.update(Buffer.from(envelope.ciphertext, 'base64')),
+        decipher.final(),
+      ]).toString('utf8');
+      const parsed = JSON.parse(plain);
+      const out = {};
+      for (const k of CREDENTIAL_KEYS) {
+        if (typeof parsed[k] === 'string' && parsed[k].trim()) {
+          out[k] = parsed[k].trim();
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  function writeSecrets(updates = {}) {
+    const current = readSecrets();
+    for (const [k, v] of Object.entries(updates || {})) {
+      if (!CREDENTIAL_KEY_SET.has(k)) continue;
+      if (v === null || v === '') {
+        delete current[k];
+      } else if (typeof v === 'string') {
+        const cleaned = v.replace(/[\r\n]/g, '').trim();
+        if (cleaned) current[k] = cleaned;
+      }
+    }
+    const key = getOrCreateMasterKey();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify(current), 'utf8'),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+    const envelope = {
+      schemaVersion: 1,
+      alg: 'aes-256-gcm',
+      updatedAt: new Date().toISOString(),
+      iv: iv.toString('base64'),
+      tag: tag.toString('base64'),
+      ciphertext: ciphertext.toString('base64'),
+    };
+    writeFileAtomic(vaultPath, JSON.stringify(envelope, null, 2) + '\n', { lockPerms: true });
+    return getSecretStatus();
+  }
+
+  function getSecretStatus() {
+    const secrets = readSecrets();
+    const status = {};
+    for (const k of CREDENTIAL_KEYS) {
+      status[k] = Boolean(secrets[k]);
+    }
+    return status;
+  }
+
+  function hasAnySourceConfigured(cfg = loadConfig()) {
+    return Boolean(
+      cfg.github.owner ||
+      cfg.youtube.channelInput ||
+      cfg.youtube.channelId ||
+      cfg.packages.npm.length > 0 ||
+      cfg.packages.pypi.length > 0 ||
+      cfg.packages.docker.length > 0 ||
+      cfg.meta.igUserId ||
+      cfg.meta.fbPageId ||
+      cfg.funnel.url
+    );
+  }
+
+  return {
+    rootDir,
+    configPath,
+    vaultPath,
+    statePath,
+    githubCachePath,
+    snapshotCachePath,
+    loadConfig,
+    saveConfig,
+    readSecrets,
+    writeSecrets,
+    getSecretStatus,
+    hasAnySourceConfigured,
+  };
+}

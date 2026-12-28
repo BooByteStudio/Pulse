@@ -1,0 +1,272 @@
+/**
+ * BooByte Pulse - Hardened Loopback-Only HTTP Server (127.0.0.1 ONLY)
+ * Exact Host DNS-rebinding guard, POST Origin CSRF guard, strict CSP, zero secret leaks.
+ */
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createConfigStore } from './config-store.mjs';
+import {
+  PULSE_VERSION,
+  collectSnapshot,
+  createSnapshotCacheController,
+  replyToOfficialComment,
+  saveState,
+} from './pulse-engine.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const UI_DIR = path.resolve(__dirname, '..', 'ui');
+const MAX_JSON_BODY = 32768;
+
+const CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+].join('; ');
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': CSP_HEADER,
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
+
+function sendJson(res, data, status = 200) {
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size <= MAX_JSON_BODY) {
+        chunks.push(c);
+      } else {
+        tooLarge = true;
+      }
+    });
+    req.on('end', () => {
+      if (tooLarge) return resolve({ __tooLarge: true });
+      if (chunks.length === 0) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on('error', () => resolve(null));
+  });
+}
+
+export function createPulseServer({
+  port = 8791,
+  store = createConfigStore(),
+  demoMode = false,
+  collectFn = collectSnapshot,
+  onShutdown = null,
+} = {}) {
+  const host = '127.0.0.1';
+  const cache = createSnapshotCacheController({
+    store,
+    collectFn,
+    defaultDemoMode: Boolean(demoMode),
+  });
+
+  let activePort = port;
+
+  const server = http.createServer(async (req, res) => {
+    const allowedHosts = new Set([`127.0.0.1:${activePort}`, `localhost:${activePort}`]);
+    const allowedOrigins = new Set([`http://127.0.0.1:${activePort}`, `http://localhost:${activePort}`]);
+
+    const hostHeader = String(req.headers.host || '').trim().toLowerCase();
+    if (!allowedHosts.has(hostHeader)) {
+      return sendJson(res, { ok: false, error: 'Forbidden host' }, 403);
+    }
+
+    const method = (req.method || 'GET').toUpperCase();
+    const originHeader = String(req.headers.origin || '').trim().toLowerCase();
+    if ((method === 'POST' || method === 'PUT' || method === 'DELETE') && originHeader && !allowedOrigins.has(originHeader)) {
+      return sendJson(res, { ok: false, error: 'Forbidden origin' }, 403);
+    }
+
+    let url;
+    try {
+      url = new URL(req.url || '/', `http://${host}:${activePort}`);
+    } catch {
+      return sendJson(res, { ok: false, error: 'Invalid request URL' }, 400);
+    }
+
+    try {
+      if (method === 'GET' && url.pathname === '/') {
+        const html = fs.readFileSync(path.join(UI_DIR, 'index.html'), 'utf8');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(html);
+      }
+
+      if (method === 'GET' && url.pathname === '/styles.css') {
+        const css = fs.readFileSync(path.join(UI_DIR, 'styles.css'), 'utf8');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(css);
+      }
+
+      if (method === 'GET' && url.pathname === '/app.js') {
+        const js = fs.readFileSync(path.join(UI_DIR, 'app.js'), 'utf8');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(js);
+      }
+
+      if (method === 'GET' && url.pathname === '/favicon.svg') {
+        const svg = fs.readFileSync(path.join(UI_DIR, 'favicon.svg'), 'utf8');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'max-age=86400' });
+        return res.end(svg);
+      }
+
+      if (method === 'GET' && url.pathname === '/api/health') {
+        return sendJson(res, {
+          ok: true,
+          service: 'boobyte-pulse',
+          version: PULSE_VERSION,
+          port: activePort,
+          demoMode: cache.isDemoMode(),
+          hasCachedSnapshot: cache.hasCachedSnapshot(),
+        });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/config') {
+        return sendJson(res, {
+          ok: true,
+          config: store.loadConfig(),
+          credentials: store.getSecretStatus(),
+          demoMode: cache.isDemoMode(),
+          dataDir: store.rootDir,
+        });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/config') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+
+        const nextConfig = store.saveConfig(body.config || body);
+        if (body.credentials && typeof body.credentials === 'object') {
+          store.writeSecrets(body.credentials);
+        }
+        if (body.exitDemo !== false && store.hasAnySourceConfigured(nextConfig)) {
+          cache.setDemoMode(false);
+        }
+        cache.invalidate();
+        return sendJson(res, {
+          ok: true,
+          config: nextConfig,
+          credentials: store.getSecretStatus(),
+          demoMode: cache.isDemoMode(),
+        });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/credentials') {
+        return sendJson(res, { ok: true, status: store.getSecretStatus() });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/credentials') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        const status = store.writeSecrets(body);
+        cache.invalidate();
+        return sendJson(res, { ok: true, status });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/demo') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        cache.setDemoMode(Boolean(body.enabled));
+        const snap = await cache.getSnapshot({ force: false });
+        return sendJson(res, { ok: true, demoMode: cache.isDemoMode(), snapshot: snap });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/snapshot') {
+        const force = url.searchParams.get('refresh') === '1';
+        const snap = await cache.getSnapshot({ force });
+        return sendJson(res, snap);
+      }
+
+      if (method === 'POST' && url.pathname === '/api/mark-seen') {
+        if (cache.isDemoMode()) {
+          return sendJson(res, { ok: true, demoMode: true, savedAt: new Date().toISOString() });
+        }
+        const snap = await cache.getSnapshot({ force: false });
+        const state = saveState(snap, store.statePath);
+        cache.invalidate();
+        const refreshed = await cache.getSnapshot({ force: true });
+        return sendJson(res, { ok: true, savedAt: state?.savedAt || null, snapshot: refreshed });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/reply') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        if (cache.isDemoMode()) {
+          return sendJson(res, { ok: false, error: 'Replies are disabled in Demo Mode. Connect your real accounts in Settings.' }, 400);
+        }
+        const out = await replyToOfficialComment({
+          store,
+          platform: body.platform,
+          commentId: body.commentId,
+          message: body.message,
+        });
+        cache.invalidate();
+        return sendJson(res, out);
+      }
+
+      if (method === 'POST' && url.pathname === '/api/shutdown') {
+        sendJson(res, { ok: true, message: 'BooByte Pulse server shutting down.' });
+        setTimeout(() => {
+          server.close(() => {
+            if (onShutdown) onShutdown();
+          });
+        }, 150);
+        return;
+      }
+
+      return sendJson(res, { ok: false, error: 'Not found' }, 404);
+    } catch (err) {
+      const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+      return sendJson(res, { ok: false, error: err?.message || 'Internal error' }, status);
+    }
+  });
+
+  function listen() {
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, host, () => {
+        const addr = server.address();
+        activePort = typeof addr === 'object' && addr ? addr.port : port;
+        if (!cache.isDemoMode() && store.hasAnySourceConfigured()) {
+          cache.runRefresh({ forceGithub: false }).catch(() => {});
+        }
+        resolve({ host, port: activePort, url: `http://${host}:${activePort}/` });
+      });
+    });
+  }
+
+  function close() {
+    return new Promise((resolve) => server.close(() => resolve()));
+  }
+
+  return { server, listen, close, cache, store };
+}

@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BooByte Pulse | Local-First Indie Analytics</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <img class="brand-logo" src="/favicon.svg" alt="BooByte Pulse">
+        <div class="brand-meta">
+          <div class="brand-title-row">
+            <h1 id="brandTitle" class="brand-name">BooByte Pulse</h1>
+            <span id="versionPill" class="pill mono">v1.0.0</span>
+            <span id="modePill" class="pill pill-green"><span class="live-dot"></span> LIVE</span>
+          </div>
+          <div id="brandTagline" class="brand-sub">Local-first open-source analytics cockpit (127.0.0.1)</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnFlexCard" type="button" class="btn btn-primary">Flex Card PNG</button>
+        <button id="btnDemoToggle" type="button" class="btn btn-gold">Demo Mode</button>
+        <button id="btnSettings" type="button" class="btn">Settings &amp; Vault</button>
+        <button id="btnRefresh" type="button" class="btn">Refresh Live</button>
+        <button id="btnMarkSeen" type="button" class="btn">Mark All Seen</button>
+        <button id="btnQuit" type="button" class="btn btn-danger">Quit</button>
+      </div>
+    </header>
+
+    <section id="statusBanner" class="status-banner">
+      <div class="status-left">
+        <span id="statusText">Loading telemetry snapshot...</span>
+        <button id="btnConnectFromDemo" type="button" class="btn btn-sm btn-primary hidden">Connect Your Accounts (10s)</button>
+      </div>
+      <div id="quickLinks" class="status-links"></div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Top Metrics">
+      <article class="kpi-card accent-cyan">
+        <div class="kpi-label">
+          <span>Total Tracked Views</span>
+          <span id="kpiViewsDelta" class="delta-flat">0</span>
+        </div>
+        <div class="kpi-value-row">
+          <div id="kpiViews" class="kpi-value">0</div>
+        </div>
+        <div id="kpiViewsSub" class="kpi-sub">Video views across active platforms</div>
+      </article>
+
+      <article class="kpi-card accent-gold">
+        <div class="kpi-label">
+          <span>Likes &amp; GitHub Stars</span>
+          <span id="kpiLikesDelta" class="delta-flat">0</span>
+        </div>
+        <div class="kpi-value-row">
+          <div id="kpiLikes" class="kpi-value">0</div>
+        </div>
+        <div id="kpiLikesSub" class="kpi-sub">Social likes + repository stars</div>
+      </article>
+
+      <article class="kpi-card accent-green">
+        <div class="kpi-label">
+          <span>Est. Human Installs</span>
+          <span id="kpiInstallsDelta" class="delta-flat">0</span>
+        </div>
+        <div class="kpi-value-row">
+          <div id="kpiInstalls" class="kpi-value">0</div>
+        </div>
+        <div id="kpiInstallsSub" class="kpi-sub">Filtered installer assets (bot hits removed)</div>
+      </article>
+
+      <article class="kpi-card accent-white">
+        <div class="kpi-label">
+          <span>Followers &amp; Inbox</span>
+          <span id="kpiCommentsBadge" class="pill">0 New</span>
+        </div>
+        <div class="kpi-value-row">
+          <div id="kpiFollowers" class="kpi-value">0</div>
+        </div>
+        <div id="kpiFollowersSub" class="kpi-sub">Total followers and outside comments</div>
+      </article>
+    </section>
+
+    <section id="showdownPanel" class="panel">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <h2 class="panel-title">Cross-Platform Video Showdown</h2>
+          <div class="panel-desc">Same video matched side-by-side across YouTube, Instagram Reels, Facebook Reels, TikTok, and X</div>
+        </div>
+        <div id="showdownMeta" class="panel-meta"></div>
+      </div>
+      <div id="showdownBody"></div>
+    </section>
+
+    <section id="releasesPanel" class="panel">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <h2 class="panel-title">GitHub Releases &amp; Package Registries</h2>
+          <div class="panel-desc">Real human installer estimates, OS breakdown, tracked PRs, plus npm, PyPI, and Docker Hub</div>
+        </div>
+        <div id="releasesMeta" class="panel-meta"></div>
+      </div>
+      <div id="releasesBody"></div>
+    </section>
+
+    <section id="funnelPanel" class="panel hidden">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <h2 id="funnelTitle" class="panel-title">Store &amp; Funnel</h2>
+          <div class="panel-desc">Aggregate conversion telemetry with strict zero-PII enforcement</div>
+        </div>
+        <div id="funnelMeta" class="panel-meta"></div>
+      </div>
+      <div id="funnelBody"></div>
+    </section>
+
+    <section class="lower-grid">
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-title-wrap">
+            <h2 class="panel-title">Unified Comment Inbox</h2>
+            <div class="panel-desc">Outside comments across connected official APIs with 1-click replies</div>
+          </div>
+          <div id="inboxMeta" class="panel-meta"></div>
+        </div>
+        <div class="filter-bar">
+          <div id="inboxFilters" class="filter-pills"></div>
+          <label class="toggle-label">
+            <input id="chkHideOwner" type="checkbox" checked>
+            Hide own replies
+          </label>
+        </div>
+        <div id="inboxBody" class="comment-list"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-title-wrap">
+            <h2 class="panel-title">Live Platform Breakdown</h2>
+            <div class="panel-desc">Official API health, channel stats, and latest published posts</div>
+          </div>
+          <div id="platformsMeta" class="panel-meta"></div>
+        </div>
+        <div id="platformsBody" class="platform-stack"></div>
+      </article>
+    </section>
+
+    <footer class="app-footer">
+      <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero Telemetry | AGPL-3.0</div>
+      <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a></div>
+    </footer>
+  </div>
+
+  <!-- 10-Second Zero-Login Onboarding Modal -->
+  <div id="onboardingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="onboardingTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="onboardingTitle" class="modal-title">Welcome to BooByte Pulse</h2>
+          <div class="modal-sub">Get live GitHub Release installs, npm/PyPI downloads, and YouTube stats in 10 seconds with zero API keys.</div>
+        </div>
+        <button id="btnCloseOnboarding" type="button" class="btn btn-sm">Close</button>
+      </div>
+
+      <form id="onboardingForm" class="form-grid">
+        <div class="field">
+          <label for="obBrandName">Studio / Brand Name</label>
+          <input id="obBrandName" class="input" type="text" maxlength="60" placeholder="e.g. IndieForge Studio">
+        </div>
+        <div class="field">
+          <label for="obGithubOwner">GitHub Username or Org (Zero-Key)</label>
+          <input id="obGithubOwner" class="input" type="text" maxlength="60" placeholder="e.g. BooByteStudio">
+        </div>
+        <div class="field full">
+          <label for="obYoutubeInput">YouTube @handle, Channel URL, or UC... ID (Zero-Key Atom)</label>
+          <input id="obYoutubeInput" class="input" type="text" maxlength="160" placeholder="e.g. @boobytestudio">
+        </div>
+        <div class="field">
+          <label for="obNpm">npm Packages (comma-separated)</label>
+          <input id="obNpm" class="input" type="text" maxlength="200" placeholder="e.g. boobyte-pulse, vite">
+        </div>
+        <div class="field">
+          <label for="obPypi">PyPI Packages (comma-separated)</label>
+          <input id="obPypi" class="input" type="text" maxlength="200" placeholder="e.g. fastapi, httpx">
+        </div>
+
+        <div class="field full modal-footer">
+          <button id="btnOnboardingDemo" type="button" class="btn btn-gold">Explore Live Demo Mode</button>
+          <button type="submit" class="btn btn-primary">Launch My Cockpit</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 1-Click OLED Growth / Launch Flex Card Studio Modal -->
+  <div id="flexModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="flexTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="flexTitle" class="modal-title">Growth &amp; Launch Flex Card Studio</h2>
+          <div class="modal-sub">Export a pure #000000 OLED PNG card for X, LinkedIn, Show HN, Discord, or Instagram. Rendered 100% locally.</div>
+        </div>
+        <button id="btnCloseFlex" type="button" class="btn btn-sm">Close</button>
+      </div>
+
+      <div class="flex-layout">
+        <div class="flex-canvas-wrap">
+          <canvas id="flexCanvas" class="flex-canvas" width="1200" height="675"></canvas>
+        </div>
+
+        <div class="flex-controls">
+          <div class="field">
+            <label>Aspect Format</label>
+            <div class="seg-group">
+              <button id="btnFlexLandscape" type="button" class="seg-btn active">Landscape 1200x675</button>
+              <button id="btnFlexSquare" type="button" class="seg-btn">Square 1080x1080</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>OLED Accent Palette</label>
+            <div class="seg-group seg-group-3">
+              <button id="btnAccentCyan" type="button" class="seg-btn active">Cyan</button>
+              <button id="btnAccentGreen" type="button" class="seg-btn">Emerald</button>
+              <button id="btnAccentGold" type="button" class="seg-btn">Gold</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="flexHeadline">Card Headline</label>
+            <input id="flexHeadline" class="input" type="text" maxlength="64" value="Build-in-Public Telemetry">
+          </div>
+
+          <div class="field">
+            <label for="flexSubtitle">Studio / Handle Subtitle</label>
+            <input id="flexSubtitle" class="input" type="text" maxlength="80">
+          </div>
+
+          <div class="field">
+            <label>Include Metrics</label>
+            <div class="check-grid">
+              <label class="toggle-label"><input id="chkFlexViews" type="checkbox" checked> Views &amp; Reach</label>
+              <label class="toggle-label"><input id="chkFlexInstalls" type="checkbox" checked> Human Installs</label>
+              <label class="toggle-label"><input id="chkFlexStars" type="checkbox" checked> GitHub Stars</label>
+              <label class="toggle-label"><input id="chkFlexPackages" type="checkbox" checked> Package DLs</label>
+              <label class="toggle-label"><input id="chkFlexShowdown" type="checkbox" checked> Top Showdown</label>
+              <label class="toggle-label"><input id="chkFlexRevenue" type="checkbox"> Revenue Funnel</label>
+              <label class="toggle-label"><input id="chkFlexWatermark" type="checkbox" checked> boobyte.com/pulse</label>
+            </div>
+          </div>
+
+          <div class="seg-group">
+            <button id="btnDownloadFlex" type="button" class="btn btn-primary">Download PNG</button>
+            <button id="btnCopyFlex" type="button" class="btn">Copy Image</button>
+          </div>
+          <div id="flexStatus" class="field-hint">Tip: Post on X, Discord, or Show HN without sharing private revenue or emails.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Encrypted Local Vault Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="settingsTitle" class="modal-title">Settings &amp; Encrypted Local Vault</h2>
+          <div id="settingsDataDir" class="modal-sub mono">Vault path: local machine</div>
+        </div>
+        <button id="btnCloseSettings" type="button" class="btn btn-sm">Close</button>
+      </div>
+
+      <form id="settingsForm" class="form-grid">
+        <div class="field full section-divider">Studio Identity &amp; Zero-Key Sources</div>
+
+        <div class="field">
+          <label for="cfgBrandName">Brand / Studio Name</label>
+          <input id="cfgBrandName" class="input" type="text" maxlength="60">
+        </div>
+        <div class="field">
+          <label for="cfgBrandTagline">Tagline</label>
+          <input id="cfgBrandTagline" class="input" type="text" maxlength="120">
+        </div>
+
+        <div class="field">
+          <label for="cfgGithubOwner">GitHub Owner (User or Org)</label>
+          <input id="cfgGithubOwner" class="input" type="text" maxlength="60" placeholder="e.g. BooByteStudio">
+        </div>
+        <div class="field">
+          <label for="cfgGithubCrawler">Bot/Crawler Hits Per Asset (0 to 20)</label>
+          <input id="cfgGithubCrawler" class="input" type="number" min="0" max="20" step="1">
+        </div>
+
+        <div class="field">
+          <label for="cfgGithubRepos">Explicit GitHub Repos (optional, comma-separated)</label>
+          <input id="cfgGithubRepos" class="input" type="text" placeholder="Leave blank to auto-discover all public repos">
+        </div>
+        <div class="field">
+          <label for="cfgGithubPrRepos">Tracked PR Repos (owner/repo, comma-separated)</label>
+          <input id="cfgGithubPrRepos" class="input" type="text" placeholder="e.g. microsoft/winget-pkgs">
+        </div>
+
+        <div class="field">
+          <label for="cfgNpm">npm Packages (comma-separated)</label>
+          <input id="cfgNpm" class="input" type="text" placeholder="e.g. boobyte-pulse">
+        </div>
+        <div class="field">
+          <label for="cfgPypi">PyPI Packages (comma-separated)</label>
+          <input id="cfgPypi" class="input" type="text" placeholder="e.g. my-python-cli">
+        </div>
+
+        <div class="field">
+          <label for="cfgDocker">Docker Hub Repos (owner/image, comma-separated)</label>
+          <input id="cfgDocker" class="input" type="text" placeholder="e.g. myorg/my-image">
+        </div>
+        <div class="field">
+          <label for="cfgYoutubeInput">YouTube @handle, URL, or UC... Channel ID</label>
+          <input id="cfgYoutubeInput" class="input" type="text" placeholder="e.g. @boobytestudio">
+        </div>
+
+        <div class="field full section-divider">Optional Official Social &amp; Funnel Sources</div>
+
+        <div class="field">
+          <label for="cfgIgUserId">Instagram Business User ID</label>
+          <input id="cfgIgUserId" class="input" type="text" placeholder="Optional Meta IG User ID">
+        </div>
+        <div class="field">
+          <label for="cfgIgHandle">Instagram Handle</label>
+          <input id="cfgIgHandle" class="input" type="text" placeholder="e.g. @myhandle">
+        </div>
+
+        <div class="field">
+          <label for="cfgFbPageId">Facebook Page ID</label>
+          <input id="cfgFbPageId" class="input" type="text" placeholder="Optional Meta FB Page ID">
+        </div>
+        <div class="field">
+          <label for="cfgFbPageUrl">Facebook Page URL</label>
+          <input id="cfgFbPageUrl" class="input" type="url" placeholder="https://www.facebook.com/...">
+        </div>
+
+        <div class="field">
+          <label for="cfgTiktokHandle">TikTok Handle (for display &amp; link)</label>
+          <input id="cfgTiktokHandle" class="input" type="text" placeholder="e.g. @myhandle">
+        </div>
+        <div class="field">
+          <label for="cfgXHandle">X / Twitter Handle (for display &amp; link)</label>
+          <input id="cfgXHandle" class="input" type="text" placeholder="e.g. @myhandle">
+        </div>
+
+        <div class="field">
+          <label for="cfgFunnelUrl">Custom Zero-PII Funnel JSON URL</label>
+          <input id="cfgFunnelUrl" class="input" type="url" placeholder="https://example.com/api/v1/pulse-metrics">
+        </div>
+        <div class="field">
+          <label for="cfgFunnelLabel">Funnel Section Title</label>
+          <input id="cfgFunnelLabel" class="input" type="text" placeholder="Store &amp; Funnel">
+        </div>
+
+        <div class="field full section-divider">Encrypted Local Credential Vault (AES-256-GCM, Never Sent Externally)</div>
+        <div class="field full field-hint">Leave any secret field blank to keep its existing encrypted value. Click Clear to wipe a stored key.</div>
+
+        <div id="vaultFields" class="field full form-grid"></div>
+
+        <div class="field full modal-footer">
+          <span id="settingsMsg" class="field-hint">All keys stay encrypted on your local disk.</span>
+          <div class="topbar-actions">
+            <button id="btnCancelSettings" type="button" class="btn">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save &amp; Refresh Live</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastBar" class="toast-bar hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

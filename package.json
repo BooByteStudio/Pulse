@@ -1,0 +1,50 @@
+{
+  "name": "boobyte-pulse",
+  "version": "1.0.0",
+  "description": "Local-first, $0/mo open-source analytics and unified social inbox cockpit for indie developers and creators (GitHub Releases, Est. Human Installs, npm, PyPI, YouTube, Instagram, Facebook, TikTok, X).",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "author": "BOOBYTE LLC <support@boobyte.com>",
+  "homepage": "https://boobyte.com/pulse",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BooByteStudio/Pulse.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BooByteStudio/Pulse/issues"
+  },
+  "keywords": [
+    "analytics",
+    "github-releases",
+    "indie-dev",
+    "creator-tools",
+    "youtube",
+    "instagram",
+    "tiktok",
+    "local-first",
+    "privacy",
+    "dashboard",
+    "oled"
+  ],
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "bin": {
+    "boobyte-pulse": "./bin/boobyte-pulse.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "ui/",
+    "LICENSE",
+    "TRADEMARK.md",
+    "SECURITY.md",
+    "README.md"
+  ],
+  "scripts": {
+    "start": "node ./bin/boobyte-pulse.mjs",
+    "demo": "node ./bin/boobyte-pulse.mjs --demo",
+    "check": "node ./bin/boobyte-pulse.mjs --check-only",
+    "test": "node --test ./test/*.test.mjs"
+  }
+}

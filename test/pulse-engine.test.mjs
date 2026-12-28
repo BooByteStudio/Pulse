@@ -1,0 +1,637 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { createConfigStore, sanitizeConfig } from '../src/config-store.mjs';
+import { buildDemoSnapshot } from '../src/demo-data.mjs';
+import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
+import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
+import {
+  classifyAssetKind,
+  estimateHumanInstalls,
+  fetchGitHub,
+  isInstallerAsset,
+  parseTrackedPr,
+} from '../src/providers/github.mjs';
+import { fetchFacebook, fetchInstagram } from '../src/providers/meta.mjs';
+import { fetchPackages } from '../src/providers/packages.mjs';
+import { fetchTikTok } from '../src/providers/tiktok.mjs';
+import { fetchX } from '../src/providers/x.mjs';
+import { fetchYouTube, parseYouTubeChannelInput } from '../src/providers/youtube.mjs';
+import { createPulseServer } from '../src/server.mjs';
+import { buildVideoShowdown, computeTitleSimilarity, tokenizeTitle } from '../src/video-showdown.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function makeTempDir(prefix = 'boobyte-pulse-test-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function rawHttp({ port, method = 'GET', reqPath = '/', headers = {}, body = null }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch { /* non-json */ }
+        resolve({ status: res.statusCode, headers: res.headers, text, json });
+      });
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+test('config-store encrypts secrets with AES-256-GCM and never leaks plaintext on disk or status', () => {
+  const dir = makeTempDir();
+  try {
+    const store = createConfigStore(dir);
+    const secretVal = 'ghp_superSecretUnitTestToken999999';
+    const statusAfterSave = store.writeSecrets({
+      GITHUB_TOKEN: secretVal,
+      META_PAGE_ACCESS_TOKEN: 'EAA_test_meta_token_12345',
+      UNKNOWN_KEY: 'should-be-ignored',
+    });
+
+    assert.equal(statusAfterSave.GITHUB_TOKEN, true);
+    assert.equal(statusAfterSave.META_PAGE_ACCESS_TOKEN, true);
+    assert.equal(statusAfterSave.YOUTUBE_DATA_API_KEY, false);
+    assert.equal('UNKNOWN_KEY' in statusAfterSave, false);
+
+    // Raw encrypted vault file must NOT contain plaintext secret
+    const rawVaultText = fs.readFileSync(store.vaultPath, 'utf8');
+    assert.equal(rawVaultText.includes(secretVal), false);
+    assert.equal(rawVaultText.includes('EAA_test_meta_token_12345'), false);
+    assert.equal(rawVaultText.includes('aes-256-gcm'), true);
+
+    // Decrypted read matches
+    const readBack = store.readSecrets();
+    assert.equal(readBack.GITHUB_TOKEN, secretVal);
+    assert.equal(readBack.META_PAGE_ACCESS_TOKEN, 'EAA_test_meta_token_12345');
+
+    // Clearing a secret wipes it cleanly
+    const statusAfterClear = store.writeSecrets({ GITHUB_TOKEN: '' });
+    assert.equal(statusAfterClear.GITHUB_TOKEN, false);
+    assert.equal(statusAfterClear.META_PAGE_ACCESS_TOKEN, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sanitizeConfig validates URLs, clamps crawlerHitsPerAsset, and strips @ prefix', () => {
+  const cfg = sanitizeConfig({
+    brandName: '  Acme Dev  ',
+    github: { owner: '@AcmeOrg', crawlerHitsPerAsset: 99, prRepos: ['microsoft/winget-pkgs', 'bad repo!'] },
+    funnel: { url: 'javascript:alert(1)' },
+    meta: { fbPageUrl: 'https://www.facebook.com/acme' },
+  });
+  assert.equal(cfg.brandName, 'Acme Dev');
+  assert.equal(cfg.github.owner, 'AcmeOrg');
+  assert.equal(cfg.github.crawlerHitsPerAsset, 3);
+  assert.deepEqual(cfg.github.prRepos, ['microsoft/winget-pkgs']);
+  assert.equal(cfg.funnel.url, '');
+  assert.equal(cfg.meta.fbPageUrl, 'https://www.facebook.com/acme');
+});
+
+test('github asset classification and Est. Human Installs filter checksums and CI hits', () => {
+  assert.equal(isInstallerAsset('App-Setup-1.0.0.exe'), true);
+  assert.equal(isInstallerAsset('App-1.0.0.apk'), true);
+  assert.equal(isInstallerAsset('App-1.0.0-arm64.dmg'), true);
+  assert.equal(isInstallerAsset('App-1.0.0.AppImage'), true);
+  assert.equal(isInstallerAsset('SHA256SUMS.txt'), false);
+  assert.equal(isInstallerAsset('App-Setup.exe.blockmap'), false);
+  assert.equal(isInstallerAsset('latest.yml'), false);
+
+  assert.equal(classifyAssetKind('App-1.0.0.exe'), 'exe');
+  assert.equal(classifyAssetKind('App-1.0.0.dmg'), 'mac');
+  assert.equal(classifyAssetKind('App-1.0.0.AppImage'), 'linux');
+  assert.equal(classifyAssetKind('SHA256SUMS.txt'), 'checksum');
+
+  assert.equal(estimateHumanInstalls(25, true, 3), 22);
+  assert.equal(estimateHumanInstalls(2, true, 3), 0);
+  assert.equal(estimateHumanInstalls(500, false, 3), 0);
+});
+
+test('fetchGitHub auto-discovers non-fork repos, computes human installs, handles ETag 304 and 403 cache fallback', async () => {
+  const dir = makeTempDir();
+  const cacheFile = path.join(dir, 'gh-cache.json');
+  try {
+    let mode = 'live';
+    const mockHttp = async (url, opts = {}) => {
+      if (mode === '304' && opts.headers?.['If-None-Match']) {
+        return { ok: false, status: 304, headers: {}, text: '', json: null };
+      }
+      if (mode === '403') {
+        return { ok: false, status: 403, headers: {}, text: '', json: { message: 'API rate limit exceeded' } };
+      }
+      if (url.endsWith('/users/DemoOrg')) {
+        return { ok: true, status: 200, headers: { etag: '"u1"' }, json: { followers: 42 } };
+      }
+      if (url.includes('/users/DemoOrg/repos')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { etag: '"r1"' },
+          json: [
+            { name: 'MyApp', fork: false, archived: false, stargazers_count: 120, forks_count: 10, open_issues_count: 2 },
+            { name: 'ForkedLib', fork: true, archived: false, stargazers_count: 999, forks_count: 50, open_issues_count: 5 },
+          ],
+        };
+      }
+      if (url.includes('/repos/DemoOrg/MyApp/releases')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { etag: '"rel1"' },
+          json: [
+            {
+              tag_name: 'v1.2.0',
+              draft: false,
+              published_at: '2026-12-20T00:00:00Z',
+              html_url: 'https://github.com/DemoOrg/MyApp/releases/tag/v1.2.0',
+              assets: [
+                { name: 'MyApp-Setup-1.2.0.exe', download_count: 53 },
+                { name: 'MyApp-1.2.0.apk', download_count: 23 },
+                { name: 'SHA256SUMS.txt', download_count: 14 },
+              ],
+            },
+          ],
+        };
+      }
+      if (url.includes('/search/issues')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { etag: '"pr1"' },
+          json: {
+            items: [
+              {
+                number: 777,
+                title: 'New package: DemoOrg.MyApp 1.2.0',
+                state: 'closed',
+                pull_request: { merged_at: '2026-12-21T00:00:00Z' },
+                labels: [{ name: 'Azure-Pipeline-Passed' }],
+                html_url: 'https://github.com/microsoft/winget-pkgs/pull/777',
+                updated_at: '2026-12-21T00:00:00Z',
+              },
+            ],
+          },
+        };
+      }
+      return { ok: false, status: 404, headers: {}, json: null };
+    };
+
+    const cfg = sanitizeConfig({ github: { owner: 'DemoOrg', prRepos: ['microsoft/winget-pkgs'], crawlerHitsPerAsset: 3 } });
+    const live = await fetchGitHub(cfg, {}, { http: mockHttp, cacheFile, force: true });
+    assert.equal(live.ok, true);
+    assert.equal(live.repos.length, 1); // Fork skipped
+    assert.equal(live.stats.totalDownloads, 90);
+    assert.equal(live.stats.installerDownloads, 76);
+    assert.equal(live.stats.estHumanInstalls, 70); // (53-3) + (23-3)
+    assert.equal(live.stats.totalStars, 120);
+    assert.equal(live.trackedPrs.length, 1);
+    assert.equal(live.trackedPrs[0].status, 'Merged');
+    assert.equal(live.trackedPrs[0].pipelinePassed, true);
+
+    mode = '304';
+    const revalidated = await fetchGitHub(cfg, {}, { http: mockHttp, cacheFile, force: true });
+    assert.equal(revalidated.ok, true);
+    assert.equal(revalidated.fromCache, true);
+    assert.equal(revalidated.stats.estHumanInstalls, 70);
+
+    mode = '403';
+    const rateFallback = await fetchGitHub(cfg, {}, { http: mockHttp, cacheFile, force: true });
+    assert.equal(rateFallback.ok, true);
+    assert.equal(rateFallback.fromCache, true);
+    assert.equal(rateFallback.rateLimited, true);
+    assert.equal(rateFallback.stats.estHumanInstalls, 70);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseTrackedPr detects Open, Draft, Merged, Closed states', () => {
+  assert.equal(parseTrackedPr({ number: 1, state: 'open', draft: true }, 'o/r').status, 'Draft');
+  assert.equal(parseTrackedPr({ number: 2, state: 'closed', merged: true }, 'o/r').status, 'Merged');
+  assert.equal(parseTrackedPr({ number: 3, state: 'closed', merged: false }, 'o/r').status, 'Closed');
+});
+
+test('fetchPackages aggregates npm, PyPI, and Docker Hub with partial error resilience', async () => {
+  const mockHttp = async (url) => {
+    if (url.includes('api.npmjs.org/downloads/point/last-month/')) return { ok: true, status: 200, json: { downloads: 1200 } };
+    if (url.includes('api.npmjs.org/downloads/point/last-week/')) return { ok: true, status: 200, json: { downloads: 310 } };
+    if (url.includes('pypistats.org')) return { ok: true, status: 200, json: { data: { last_month: 800, last_week: 200 } } };
+    if (url.includes('hub.docker.com')) return { ok: true, status: 200, json: { pull_count: 5500, star_count: 18 } };
+    return { ok: false, status: 404, json: null };
+  };
+  const res = await fetchPackages({ packages: { npm: ['my-cli'], pypi: ['my-py'], docker: ['myorg/app'] } }, { http: mockHttp });
+  assert.equal(res.ok, true);
+  assert.equal(res.configured, true);
+  assert.equal(res.stats.totalMonthlyDownloads, 2000);
+  assert.equal(res.stats.totalWeeklyDownloads, 510);
+  assert.equal(res.stats.totalDockerPulls, 5500);
+  assert.equal(res.items.length, 3);
+});
+
+test('fetchYouTube parses @handles, resolves channel IDs, supports Atom zero-key and Data API v3', async () => {
+  assert.deepEqual(parseYouTubeChannelInput('UC1234567890123456789012'), { channelId: 'UC1234567890123456789012', handle: '' });
+  assert.deepEqual(parseYouTubeChannelInput('https://www.youtube.com/@AcmeDev'), { channelId: '', handle: '@AcmeDev' });
+
+  const mockAtomHttp = async (url) => {
+    if (url.includes('youtube.com/%40AcmeDev')) {
+      return { ok: true, status: 200, text: '<meta itemprop="identifier" content="UC1234567890123456789012">' };
+    }
+    if (url.includes('feeds/videos.xml')) {
+      return {
+        ok: true,
+        status: 200,
+        text: `<feed><author><name>Acme Dev</name></author><entry><yt:videoId>vid1</yt:videoId><title>Zero Cloud Demo</title><link href="https://www.youtube.com/shorts/vid1"/><published>2026-12-25T10:00:00Z</published><media:statistics views="420"/><media:starRating count="35"/></entry></feed>`,
+      };
+    }
+    return { ok: false, status: 404, text: '' };
+  };
+
+  const atomRes = await fetchYouTube({ youtube: { channelInput: '@AcmeDev' } }, {}, { http: mockAtomHttp });
+  assert.equal(atomRes.ok, true);
+  assert.equal(atomRes.apiMode, 'atom_feed');
+  assert.equal(atomRes.stats.views, 420);
+  assert.equal(atomRes.stats.likes, 35);
+  assert.equal(atomRes.items[0].extra, 'SHORT');
+});
+
+test('fetchInstagram extracts views/reach insights and short-circuits on #10 missing scope', async () => {
+  let insightCalls = 0;
+  const mockMissingScopeHttp = async (url) => {
+    if (url.includes('/insights?')) {
+      insightCalls += 1;
+      return { ok: false, status: 400, json: { error: { code: 10, message: 'Missing permission instagram_manage_insights' } } };
+    }
+    if (url.includes('/media?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          data: [
+            { id: 'm1', caption: 'Clip 1', like_count: 5, comments_count: 1, permalink: 'https://instagram.com/p/1' },
+            { id: 'm2', caption: 'Clip 2', like_count: 7, comments_count: 0, permalink: 'https://instagram.com/p/2' },
+          ],
+        },
+      };
+    }
+    return { ok: true, status: 200, json: { username: 'acmedev', followers_count: 99, media_count: 2 } };
+  };
+
+  const res = await fetchInstagram(
+    { meta: { igUserId: '17841400000' } },
+    { META_PAGE_ACCESS_TOKEN: 'tok' },
+    { http: mockMissingScopeHttp }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.insightsMissingScope, true);
+  assert.equal(insightCalls, 1); // Short-circuited after 1st probe!
+  assert.equal(res.stats.likes, 12);
+
+  // Now verify happy path with views + reach
+  const mockLiveInsightsHttp = async (url) => {
+    if (url.includes('/insights?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: { data: [{ name: 'views', values: [{ value: 119 }] }, { name: 'reach', values: [{ value: 98 }] }] },
+      };
+    }
+    if (url.includes('/media?')) {
+      return { ok: true, status: 200, json: { data: [{ id: 'm1', caption: 'Clip 1', like_count: 5, comments_count: 0 }] } };
+    }
+    return { ok: true, status: 200, json: { username: 'acmedev', followers_count: 99, media_count: 1 } };
+  };
+  const live = await fetchInstagram(
+    { meta: { igUserId: '17841400000' } },
+    { META_PAGE_ACCESS_TOKEN: 'tok' },
+    { http: mockLiveInsightsHttp }
+  );
+  assert.equal(live.stats.views, 119);
+  assert.equal(live.stats.reach, 98);
+  assert.equal(live.insightsMissingScope, false);
+});
+
+test('fetchFacebook collects Page Reels and outside comments', async () => {
+  const mockHttp = async (url) => {
+    if (url.includes('/video_reels?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          data: [
+            {
+              id: 'r1',
+              description: 'Launch Reel',
+              views: 310,
+              likes: { summary: { total_count: 14 } },
+              comments: {
+                summary: { total_count: 1 },
+                data: [{ id: 'c1', from: { id: '999', name: 'Alex' }, message: 'Nice!', created_time: '2026-12-26T00:00:00Z' }],
+              },
+            },
+          ],
+        },
+      };
+    }
+    return { ok: true, status: 200, json: { name: 'Acme Page', followers_count: 50 } };
+  };
+  const res = await fetchFacebook({ meta: { fbPageId: '12345' } }, { META_PAGE_ACCESS_TOKEN: 'tok' }, { http: mockHttp });
+  assert.equal(res.ok, true);
+  assert.equal(res.stats.views, 310);
+  assert.equal(res.comments.length, 1);
+  assert.equal(res.comments[0].canReplyDirect, true);
+});
+
+test('fetchTikTok rotates refresh token, omits profile_deep_link, and aggregates video stats', async () => {
+  const persisted = {};
+  const requestedUrls = [];
+  const mockHttp = async (url) => {
+    requestedUrls.push(url);
+    if (url.includes('/oauth/token/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          access_token: 'tt_access_new',
+          refresh_token: 'tt_refresh_rotated',
+          expires_in: 86400,
+          scope: 'user.info.basic,user.info.stats,video.list',
+        },
+      };
+    }
+    if (url.includes('/v2/user/info/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: { data: { user: { open_id: 'u1', display_name: 'AcmeStudio', follower_count: 75, likes_count: 120, video_count: 2 } } },
+      };
+    }
+    if (url.includes('/v2/video/list/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          data: {
+            videos: [
+              { id: 'v1', title: 'Local-First Rust Audio Demo', create_time: 1798400000, view_count: 250, like_count: 18, comment_count: 3, share_count: 4 },
+            ],
+          },
+        },
+      };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const res = await fetchTikTok(
+    { tiktok: { handle: '@acmestudio' } },
+    { TIKTOK_CLIENT_KEY: 'ck', TIKTOK_CLIENT_SECRET: 'cs', TIKTOK_REFRESH_TOKEN: 'tt_refresh_old' },
+    { http: mockHttp, persistSecret: (u) => Object.assign(persisted, u) }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.stats.views, 250);
+  assert.equal(res.stats.followers, 75);
+  assert.equal(persisted.TIKTOK_REFRESH_TOKEN, 'tt_refresh_rotated');
+  assert.equal(requestedUrls.some((u) => u.includes('profile_deep_link')), false);
+});
+
+test('fetchX refreshes expired OAuth2 token and persists rotated token', async () => {
+  const persisted = {};
+  let meAttempts = 0;
+  const mockHttp = async (url) => {
+    if (url.includes('/2/oauth2/token')) {
+      return { ok: true, status: 200, json: { access_token: 'x_new_access', refresh_token: 'x_new_refresh', expires_in: 7200 } };
+    }
+    if (url.includes('/2/users/me')) {
+      meAttempts += 1;
+      if (meAttempts === 1) return { ok: false, status: 401, json: { title: 'Unauthorized' } };
+      return { ok: true, status: 200, json: { data: { id: '501', username: 'acmedev', public_metrics: { followers_count: 333 } } } };
+    }
+    if (url.includes('/tweets?')) {
+      return { ok: true, status: 200, json: { data: [{ id: '9001', text: 'Shipping v1', public_metrics: { impression_count: 880, like_count: 22, reply_count: 2 } }] } };
+    }
+    if (url.includes('/mentions?')) {
+      return { ok: true, status: 200, json: { data: [], includes: { users: [] } } };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const res = await fetchX(
+    { x: { handle: '@acmedev' } },
+    { X_CLIENT_ID: 'cid', X_CLIENT_SECRET: 'csec', X_OAUTH2_ACCESS_TOKEN: 'x_expired', X_OAUTH2_REFRESH_TOKEN: 'x_old_refresh' },
+    { http: mockHttp, persistSecret: (u) => Object.assign(persisted, u) }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.stats.views, 880);
+  assert.equal(persisted.X_OAUTH2_ACCESS_TOKEN, 'x_new_access');
+  assert.equal(persisted.X_OAUTH2_REFRESH_TOKEN, 'x_new_refresh');
+});
+
+test('fetchCustomFunnel parses aggregate metrics and strips all PII fields', async () => {
+  const mockHttp = async () => ({
+    ok: true,
+    status: 200,
+    json: {
+      ok: true,
+      windowDays: 30,
+      customerEmail: 'buyer@private.example',
+      licenseKey: 'SECRET-KEY-9999',
+      totals: { completedOrders: 5, totalGrossCents: 7495, checkoutClicks: 25 },
+      productFunnel: [
+        { product: 'pro', label: 'Pro Pack', downloads: 200, checkoutClicks: 25, completedOrders: 5, grossCents: 7495, buyerName: 'Private Person' },
+      ],
+    },
+  });
+  const res = await fetchCustomFunnel(
+    { funnel: { url: 'https://example.com/api/v1/pulse-metrics', label: 'Store Funnel' } },
+    { stats: { installerDownloads: 200 } },
+    { http: mockHttp }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.ordersCount, 5);
+  assert.equal(res.grossRevenueFormatted, '$74.95');
+  assert.equal(res.overallConversionPct, 2.5);
+  const serialized = JSON.stringify(res);
+  assert.equal(serialized.includes('buyer@private.example'), false);
+  assert.equal(serialized.includes('SECRET-KEY-9999'), false);
+  assert.equal(serialized.includes('Private Person'), false);
+});
+
+test('buildVideoShowdown clusters matching clips across platforms and picks Platform Winner', () => {
+  const tokA = tokenizeTitle('Zero Cloud Local-First Rust Audio Sync #shorts');
+  const tokB = tokenizeTitle('Zero Cloud! Local-First Rust Audio Sync Running Fast');
+  assert.ok(computeTitleSimilarity(tokA, tokB).shared >= 4);
+
+  const sd = buildVideoShowdown({
+    youtube: { items: [{ uid: 'youtube:y1', id: 'y1', title: 'Zero Cloud Local-First Rust Audio Sync', views: 1200, likes: 80, comments: 5, publishedAt: '2026-12-27T10:00:00Z' }] },
+    instagram: { items: [{ uid: 'instagram:i1', id: 'i1', title: 'Zero Cloud Local-First Rust Audio Sync', views: 3400, likes: 210, comments: 11, publishedAt: '2026-12-27T12:00:00Z' }] },
+    tiktok: { items: [{ uid: 'tiktok:t1', id: 't1', title: 'Zero Cloud Local-First Rust Audio Sync', views: 9400, likes: 620, comments: 30, publishedAt: '2026-12-27T13:00:00Z' }] },
+  });
+  assert.equal(sd.totalMatchedClips, 1);
+  assert.equal(sd.rows[0].totalViews, 14000);
+  assert.equal(sd.rows[0].winner, 'tiktok');
+  assert.equal(sd.rows[0].winnerSharePct, 67);
+  assert.deepEqual(sd.topPlatform, { platform: 'tiktok', wins: 1 });
+});
+
+test('saveState preserves seenCommentIds for failing platforms and builds demo snapshot cleanly', () => {
+  const dir = makeTempDir();
+  try {
+    const statePath = path.join(dir, 'state.json');
+    fs.writeFileSync(
+      statePath,
+      JSON.stringify({ seenCommentIds: ['instagram:old1', 'youtube:old2'], github: { history: [] } }),
+      'utf8'
+    );
+    const saved = saveState(
+      {
+        totals: { views: 100 },
+        platforms: { instagram: { ok: false }, youtube: { ok: true }, github: { stats: { totalDownloads: 10, installerDownloads: 8, estHumanInstalls: 5 }, repos: [] } },
+        comments: [{ uid: 'youtube:new3' }],
+      },
+      statePath
+    );
+    assert.equal(saved.seenCommentIds.includes('instagram:old1'), true);
+    assert.equal(saved.seenCommentIds.includes('youtube:new3'), true);
+    assert.equal(saved.github.history.length, 1);
+
+    const demo = buildDemoSnapshot('1.0.0');
+    assert.equal(demo.demoMode, true);
+    assert.ok(demo.showdown.totalMatchedClips >= 2);
+    assert.ok(demo.totals.githubHumanInstalls > 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('server enforces Host guard, Origin CSRF guard, 413 cap, strict CSP, zero-secret API, and valid UI assets', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  store.writeSecrets({ GITHUB_TOKEN: 'ghp_secretMustNeverAppearInApiResponse123' });
+
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: true,
+    collectFn: async () => buildDemoSnapshot('1.0.0'),
+  });
+  const info = await app.listen();
+  try {
+    // 1. Host DNS-rebinding blocked
+    const badHost = await rawHttp({ port: info.port, reqPath: '/api/health', headers: { Host: 'evil.attacker.com' } });
+    assert.equal(badHost.status, 403);
+
+    // 2. Cross-origin POST blocked
+    const badOrigin = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/mark-seen',
+      headers: { Host: `127.0.0.1:${info.port}`, Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // 3. Oversized body -> 413
+    const huge = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/config',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pad: 'A'.repeat(40000) }),
+    });
+    assert.equal(huge.status, 413);
+
+    // 4. Strict CSP & UI assets
+    const indexRes = await rawHttp({ port: info.port, reqPath: '/', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(indexRes.status, 200);
+    assert.match(String(indexRes.headers['content-security-policy']), /script-src 'self'/);
+    assert.match(String(indexRes.headers['content-security-policy']), /style-src 'self'/);
+    assert.equal(/on(click|submit|change|input|load)=/i.test(indexRes.text), false);
+    assert.equal(/<style[\s>]/i.test(indexRes.text), false);
+    assert.equal(/style="/i.test(indexRes.text), false);
+
+    const cssRes = await rawHttp({ port: info.port, reqPath: '/styles.css', headers: { Host: `127.0.0.1:${info.port}` } });
+    const jsRes = await rawHttp({ port: info.port, reqPath: '/app.js', headers: { Host: `127.0.0.1:${info.port}` } });
+    const svgRes = await rawHttp({ port: info.port, reqPath: '/favicon.svg', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(cssRes.status, 200);
+    assert.equal(jsRes.status, 200);
+    assert.equal(svgRes.status, 200);
+
+    // 5. Credentials API returns booleans ONLY
+    const credRes = await rawHttp({ port: info.port, reqPath: '/api/credentials', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(credRes.status, 200);
+    assert.equal(credRes.json.status.GITHUB_TOKEN, true);
+    assert.equal(credRes.text.includes('ghp_secretMustNeverAppearInApiResponse123'), false);
+
+    // 6. Demo snapshot & reply guard
+    const snapRes = await rawHttp({ port: info.port, reqPath: '/api/snapshot', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(snapRes.status, 200);
+    assert.equal(snapRes.json.demoMode, true);
+
+    const demoReply = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/reply',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform: 'instagram', commentId: '123', message: 'Hi' }),
+    });
+    assert.equal(demoReply.status, 400);
+
+    // 7. Direct reply validation
+    await assert.rejects(
+      () => replyToOfficialComment({ secrets: {}, platform: 'instagram', commentId: '../bad', message: 'Hi' }),
+      /Invalid comment ID/
+    );
+
+    // 8. SWR cache controller serves cached snapshot immediately
+    const swr = createSnapshotCacheController({ store, collectFn: async () => buildDemoSnapshot('1.0.0'), defaultDemoMode: false });
+    const first = await swr.getSnapshot();
+    assert.equal(first.cache.status, 'miss');
+    const second = await swr.getSnapshot();
+    assert.equal(second.cache.status, 'hit');
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('repository hygiene: zero em/en dashes and zero personal secrets across all source, UI, docs, and scripts', () => {
+  const skipDirs = new Set(['node_modules', '.git', 'release']);
+  const checkExts = new Set(['.mjs', '.js', '.html', '.css', '.svg', '.md', '.json', '.ps1', '.txt']);
+  const offenders = [];
+
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (skipDirs.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (checkExts.has(path.extname(entry.name).toLowerCase()) || entry.name === 'LICENSE') {
+        const text = fs.readFileSync(full, 'utf8');
+        if (/[\u2013\u2014]/.test(text)) {
+          offenders.push(`em/en-dash in ${path.relative(REPO_ROOT, full)}`);
+        }
+        const relPath = path.relative(REPO_ROOT, full).replace(/\\/g, '/');
+        if (relPath !== 'test/pulse-engine.test.mjs') {
+          if (/(?:ghp_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{30,}|AIza[A-Za-z0-9_-]{30,}|sk_live_[A-Za-z0-9]+|C:\\Users\\[A-Za-z0-9._-]+|@gmail\.com)/i.test(text)) {
+            offenders.push(`secret/personal pattern in ${relPath}`);
+          }
+        }
+      }
+    }
+  }
+
+  walk(REPO_ROOT);
+  assert.deepEqual(offenders, []);
+});

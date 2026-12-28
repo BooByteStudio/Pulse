@@ -1,0 +1,1591 @@
+/**
+ * BooByte Pulse - Pure #000000 OLED Cockpit & Flex Card Studio (Zero Dependencies, Strict CSP)
+ */
+
+const PLATFORM_META = {
+  youtube: { label: 'YouTube', short: 'YT', pill: 'pill-yt', color: '#FF4D5E' },
+  instagram: { label: 'Instagram', short: 'IG', pill: 'pill-ig', color: '#F45B9A' },
+  facebook: { label: 'Facebook', short: 'FB', pill: 'pill-fb', color: '#4D9BFF' },
+  tiktok: { label: 'TikTok', short: 'TT', pill: 'pill-tt', color: '#00F2EA' },
+  x: { label: 'X / Twitter', short: 'X', pill: 'pill-x', color: '#E2E8F0' },
+  github: { label: 'GitHub', short: 'GH', pill: 'pill-gh', color: '#22E58A' },
+};
+
+const VAULT_SPEC = [
+  { key: 'GITHUB_TOKEN', label: 'GitHub Personal Access Token (optional, raises limit to 5,000/hr)' },
+  { key: 'YOUTUBE_DATA_API_KEY', label: 'YouTube Data API v3 Key (optional, unlocks subs & comments)' },
+  { key: 'META_PAGE_ACCESS_TOKEN', label: 'Meta Page Access Token (IG Reels insights + FB Reels + replies)' },
+  { key: 'TIKTOK_CLIENT_KEY', label: 'TikTok Display API Client Key' },
+  { key: 'TIKTOK_CLIENT_SECRET', label: 'TikTok Display API Client Secret' },
+  { key: 'TIKTOK_REFRESH_TOKEN', label: 'TikTok Refresh Token (auto-rotates in vault)' },
+  { key: 'X_CLIENT_ID', label: 'X API v2 OAuth2 Client ID (optional BYOK)' },
+  { key: 'X_CLIENT_SECRET', label: 'X API v2 OAuth2 Client Secret (optional BYOK)' },
+  { key: 'X_OAUTH2_REFRESH_TOKEN', label: 'X API v2 OAuth2 Refresh Token' },
+  { key: 'X_OAUTH2_ACCESS_TOKEN', label: 'X API v2 OAuth2 Access Token (fallback)' },
+];
+
+const ACCENT_THEMES = {
+  cyan: { primary: '#00E5FF', soft: 'rgba(0, 229, 255, 0.14)', border: 'rgba(0, 229, 255, 0.45)', secondary: '#22E58A' },
+  green: { primary: '#22E58A', soft: 'rgba(34, 229, 138, 0.14)', border: 'rgba(34, 229, 138, 0.45)', secondary: '#00E5FF' },
+  gold: { primary: '#FFB020', soft: 'rgba(255, 176, 32, 0.15)', border: 'rgba(255, 176, 32, 0.48)', secondary: '#00E5FF' },
+};
+
+const state = {
+  snapshot: null,
+  config: null,
+  credentials: {},
+  dataDir: '',
+  demoMode: false,
+  commentFilter: 'all',
+  hideOwner: true,
+  onboardingDismissed: false,
+  flex: {
+    format: 'landscape',
+    accent: 'cyan',
+    headline: 'Build-in-Public Telemetry',
+    subtitle: '',
+    showViews: true,
+    showInstalls: true,
+    showStars: true,
+    showPackages: true,
+    showShowdown: true,
+    showRevenue: false,
+    showWatermark: true,
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+function fmtInt(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '0';
+  return Math.round(num).toLocaleString('en-US');
+}
+
+function fmtCompact(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '0';
+  const abs = Math.abs(num);
+  if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
+  if (abs >= 10_000) return `${(num / 1_000).toFixed(1)}K`;
+  return Math.round(num).toLocaleString('en-US');
+}
+
+function fmtDelta(n, suffix = '') {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num === 0) return { text: '0', cls: 'delta-flat' };
+  const sign = num > 0 ? '+' : '';
+  return { text: `${sign}${fmtInt(num)}${suffix}`, cls: num > 0 ? 'delta-up' : 'delta-flat' };
+}
+
+function fmtRelativeTime(iso) {
+  if (!iso) return '-';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '-';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function safeHref(url) {
+  const s = String(url || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
+function parseCsvList(str) {
+  return String(str || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = String(v);
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+    else node.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) continue;
+    if (typeof child === 'string' || typeof child === 'number') {
+      node.appendChild(document.createTextNode(String(child)));
+    } else {
+      node.appendChild(child);
+    }
+  }
+  return node;
+}
+
+let toastTimer = null;
+function showToast(message, isError = false) {
+  const bar = $('toastBar');
+  bar.textContent = message;
+  bar.classList.toggle('is-err', Boolean(isError));
+  bar.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => bar.classList.add('hidden'), 3600);
+}
+
+async function apiJson(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  if (!res.ok && data.ok !== false) {
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  }
+  return data;
+}
+
+/* ============================================================
+ * Render Functions
+ * ============================================================ */
+
+function renderHeaderAndBanner(snap) {
+  const brand = snap.brandName || 'BooByte Pulse';
+  $('brandTitle').textContent = brand;
+  $('brandTagline').textContent = snap.brandTagline || 'Local-first open-source analytics cockpit (127.0.0.1)';
+  $('versionPill').textContent = `v${snap.version || '1.0.0'}`;
+  $('footerVersion').textContent = `v${snap.version || '1.0.0'}`;
+  document.title = `${brand} | BooByte Pulse`;
+
+  const modePill = $('modePill');
+  modePill.textContent = '';
+  if (snap.demoMode) {
+    modePill.className = 'pill pill-gold';
+    modePill.append(el('span', { class: 'demo-dot' }), ' DEMO MODE');
+    $('btnDemoToggle').textContent = 'Exit Demo';
+  } else {
+    modePill.className = 'pill pill-green';
+    modePill.append(el('span', { class: 'live-dot' }), ' LIVE');
+    $('btnDemoToggle').textContent = 'Demo Mode';
+  }
+
+  const banner = $('statusBanner');
+  banner.classList.remove('is-demo', 'is-active');
+  const btnConnectDemo = $('btnConnectFromDemo');
+  if (snap.demoMode) {
+    banner.classList.add('is-demo');
+    $('statusText').textContent = 'Viewing Live Demo Mode (@IndieForgeDev). Click Connect Your Accounts to swap in your real GitHub, YouTube, and package stats in 10 seconds.';
+    btnConnectDemo.classList.remove('hidden');
+  } else {
+    btnConnectDemo.classList.add('hidden');
+    if (snap.hasNewActivity) banner.classList.add('is-active');
+    const cacheTag = snap.cache?.status ? ` | Cache: ${snap.cache.status}` : '';
+    const checked = snap.checkedAt ? `Checked ${fmtRelativeTime(snap.checkedAt)}` : 'Ready';
+    const actText = snap.hasNewActivity ? ' | New activity detected since last baseline' : ' | All caught up';
+    $('statusText').textContent = `${checked}${actText}${cacheTag}`;
+  }
+
+  const ql = $('quickLinks');
+  ql.textContent = '';
+  for (const link of snap.quickLinks || []) {
+    const href = safeHref(link.url);
+    if (!href) continue;
+    ql.appendChild(
+      el('a', { class: 'quick-link', href, target: '_blank', rel: 'noopener noreferrer', text: link.label })
+    );
+  }
+}
+
+function renderKpis(snap) {
+  const t = snap.totals || {};
+  const d = snap.deltas || {};
+
+  $('kpiViews').textContent = fmtInt(t.views);
+  const vd = fmtDelta(d.views);
+  $('kpiViewsDelta').textContent = vd.text;
+  $('kpiViewsDelta').className = vd.cls;
+  const activeVideoPlats = ['youtube', 'instagram', 'facebook', 'tiktok', 'x']
+    .filter((k) => snap.platforms?.[k]?.ok && Number(snap.platforms[k].stats?.views) > 0)
+    .map((k) => `${PLATFORM_META[k].short} ${fmtCompact(snap.platforms[k].stats.views)}`);
+  $('kpiViewsSub').textContent = activeVideoPlats.length
+    ? activeVideoPlats.join(' | ')
+    : 'Connect YouTube, IG, FB, TikTok, or X';
+
+  const combinedLikesStars = (t.likes || 0) + (t.githubStars || 0);
+  const combinedDelta = (d.likes || 0) + (d.githubStars || 0);
+  $('kpiLikes').textContent = fmtInt(combinedLikesStars);
+  const ld = fmtDelta(combinedDelta);
+  $('kpiLikesDelta').textContent = ld.text;
+  $('kpiLikesDelta').className = ld.cls;
+  $('kpiLikesSub').textContent = `${fmtInt(t.likes)} social likes | ${fmtInt(t.githubStars)} GitHub stars`;
+
+  $('kpiInstalls').textContent = fmtInt(t.githubHumanInstalls);
+  const idelta = fmtDelta(d.githubHumanInstalls);
+  $('kpiInstallsDelta').textContent = idelta.text;
+  $('kpiInstallsDelta').className = idelta.cls;
+  const pkgMonthly = Number(t.packageMonthlyDownloads || 0);
+  $('kpiInstallsSub').textContent = pkgMonthly > 0
+    ? `${fmtInt(t.githubDownloads)} raw GH | ${fmtCompact(pkgMonthly)}/mo npm+PyPI`
+    : `${fmtInt(t.githubInstallerDownloads)} installers | ${fmtInt(t.githubDownloads)} raw GH`;
+
+  $('kpiFollowers').textContent = fmtInt(t.followers);
+  const newComments = (snap.comments || []).filter((c) => c.isNew).length;
+  const badge = $('kpiCommentsBadge');
+  badge.textContent = newComments > 0 ? `${newComments} New` : `${fmtInt(t.comments)} Inbox`;
+  badge.className = newComments > 0 ? 'pill pill-cyan' : 'pill';
+  const fd = fmtDelta(d.followers);
+  $('kpiFollowersSub').textContent = `Followers delta ${fd.text} | ${fmtInt(t.comments)} outside comments`;
+}
+
+function renderShowdown(snap) {
+  const sd = snap.showdown || { rows: [], totalMatchedClips: 0, totalCrossPlatformViews: 0 };
+  const meta = $('showdownMeta');
+  const body = $('showdownBody');
+  meta.textContent = '';
+  body.textContent = '';
+
+  meta.appendChild(el('span', { class: 'pill pill-cyan mono', text: `${fmtInt(sd.totalMatchedClips)} Matched Clips` }));
+  if (sd.totalCrossPlatformViews > 0) {
+    meta.appendChild(el('span', { class: 'pill mono', text: `${fmtInt(sd.totalCrossPlatformViews)} Combined Views` }));
+  }
+  if (sd.topPlatform?.platform) {
+    const pm = PLATFORM_META[sd.topPlatform.platform] || { label: sd.topPlatform.platform };
+    meta.appendChild(
+      el('span', {
+        class: 'pill pill-gold',
+        text: `Top Platform: ${pm.label} (${sd.topPlatform.wins} ${sd.topPlatform.wins === 1 ? 'win' : 'wins'})`,
+      })
+    );
+  }
+
+  if (!sd.rows || sd.rows.length === 0) {
+    body.appendChild(
+      el('div', {
+        class: 'empty-state',
+        text: 'No cross-platform clip matches yet. Connect at least two video platforms (such as YouTube + TikTok or Instagram Reels) with matching titles or publish dates within 72 hours to unlock side-by-side Video Showdowns.',
+      })
+    );
+    return;
+  }
+
+  const plats = ['youtube', 'instagram', 'facebook', 'tiktok', 'x'];
+  const thead = el(
+    'thead',
+    {},
+    el(
+      'tr',
+      {},
+      el('th', { text: 'Clip / Video Title' }),
+      ...plats.map((p) => el('th', { class: 'num-col', text: PLATFORM_META[p].short })),
+      el('th', { class: 'num-col', text: 'Total' }),
+      el('th', { text: 'Winner' })
+    )
+  );
+
+  const tbody = el('tbody');
+  for (const row of sd.rows) {
+    const winMeta = row.winner ? PLATFORM_META[row.winner] : null;
+    const tr = el(
+      'tr',
+      {},
+      el(
+        'td',
+        {},
+        el('span', { class: 'showdown-title', title: row.title, text: row.title }),
+        el('div', {
+          class: 'showdown-sub',
+          text: `${row.platformCount} platforms | ${fmtInt(row.totalLikes)} likes | ${fmtInt(row.totalComments)} comments | ${fmtRelativeTime(row.latestPublishedAt)}`,
+        })
+      ),
+      ...plats.map((p) => {
+        const entry = row.byPlatform?.[p];
+        if (!entry) return el('td', { class: 'num-col cell-dash', text: '-' });
+        const isWinner = row.winner === p;
+        const href = safeHref(entry.url);
+        const cls = isWinner ? 'cell-link cell-winner' : 'cell-link';
+        const label = fmtInt(entry.views);
+        return el(
+          'td',
+          { class: 'num-col' },
+          href
+            ? el('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer', text: label, title: `${PLATFORM_META[p].label}: ${label} views, ${fmtInt(entry.likes)} likes` })
+            : el('span', { class: cls, text: label })
+        );
+      }),
+      el('td', { class: 'num-col mono', text: fmtInt(row.totalViews) }),
+      el(
+        'td',
+        {},
+        winMeta
+          ? el('span', { class: `pill ${winMeta.pill}`, text: `${winMeta.label} ${row.winnerSharePct}%` })
+          : el('span', { class: 'pill', text: 'Tie' })
+      )
+    );
+    tbody.appendChild(tr);
+  }
+
+  body.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, thead, tbody)));
+}
+
+function renderReleasesAndPackages(snap) {
+  const gh = snap.platforms?.github;
+  const pkgs = snap.packages;
+  const meta = $('releasesMeta');
+  const body = $('releasesBody');
+  meta.textContent = '';
+  body.textContent = '';
+
+  const ghConfigured = Boolean(gh && !gh.unconfigured);
+  const pkgConfigured = Boolean(pkgs && pkgs.configured && (pkgs.items || []).length > 0);
+
+  if (ghConfigured) {
+    meta.appendChild(el('span', { class: gh.ok ? 'pill pill-green' : 'pill pill-red', text: gh.ok ? `@${gh.owner}` : 'GitHub Error' }));
+    if (gh.fromCache) meta.appendChild(el('span', { class: 'pill pill-gold', text: gh.rateLimited ? 'Rate-Limit Cache' : 'Cached 5m' }));
+    if (gh.authenticated) meta.appendChild(el('span', { class: 'pill pill-cyan', text: 'Token Active' }));
+  }
+  if (pkgConfigured) {
+    meta.appendChild(el('span', { class: 'pill pill-cyan mono', text: `${pkgs.items.length} Packages` }));
+  }
+
+  if (!ghConfigured && !pkgConfigured) {
+    body.appendChild(
+      el(
+        'div',
+        { class: 'empty-state' },
+        'No GitHub owner or package registries configured yet. ',
+        el('button', { type: 'button', class: 'btn btn-sm btn-primary', text: 'Configure Now', onClick: () => openSettingsModal() })
+      )
+    );
+    return;
+  }
+
+  if (ghConfigured) {
+    if (!gh.ok && (!gh.repos || gh.repos.length === 0)) {
+      body.appendChild(el('div', { class: 'empty-state', text: `GitHub Releases error: ${gh.error || 'Unable to load repositories'}` }));
+    } else {
+      const s = gh.stats || {};
+      const hd = gh.historyDeltas || {};
+      const formulaTip = `Est. Human Installs = Installer assets (.exe/.msi/.apk/.dmg/.AppImage/.deb/.rpm/.zip) minus ${s.crawlerHitsPerAsset ?? 3} CI/mirror crawler hits per installer asset, excluding SHA256/manifest files.`;
+
+      const strip = el(
+        'div',
+        { class: 'metric-strip' },
+        el(
+          'div',
+          { class: 'mini-metric' },
+          el(
+            'div',
+            { class: 'mini-metric-label' },
+            'Est. Human Installs',
+            el('span', { class: 'help-badge', title: formulaTip, text: '?' })
+          ),
+          el('div', { class: 'mini-metric-val', text: fmtInt(s.estHumanInstalls) }),
+          el('div', { class: 'mini-metric-sub', text: `Discount: ${s.crawlerHitsPerAsset ?? 3} bot hits/asset` })
+        ),
+        el(
+          'div',
+          { class: 'mini-metric' },
+          el('div', { class: 'mini-metric-label', text: 'Installer Downloads' }),
+          el('div', { class: 'mini-metric-val', text: fmtInt(s.installerDownloads) }),
+          el('div', {
+            class: 'mini-metric-sub',
+            text: hd.delta7dInstaller !== null && hd.delta7dInstaller !== undefined
+              ? `24h: +${fmtInt(hd.delta24hInstaller)} | 7d: +${fmtInt(hd.delta7dInstaller)}`
+              : `Latest release: ${fmtInt(s.latestDownloads)} raw`,
+          })
+        ),
+        el(
+          'div',
+          { class: 'mini-metric' },
+          el('div', { class: 'mini-metric-label', text: 'Raw Release Hits' }),
+          el('div', { class: 'mini-metric-val', text: fmtInt(s.totalDownloads) }),
+          el('div', { class: 'mini-metric-sub', text: `${fmtInt(s.totalReleases)} releases across ${fmtInt(s.activeRepos)} repos` })
+        ),
+        el(
+          'div',
+          { class: 'mini-metric' },
+          el('div', { class: 'mini-metric-label', text: 'GitHub Stars' }),
+          el('div', { class: 'mini-metric-val', text: fmtInt(s.totalStars) }),
+          el('div', { class: 'mini-metric-sub', text: `${fmtInt(s.totalForks)} forks | ${fmtInt(s.totalOpenIssues)} open issues` })
+        )
+      );
+      body.appendChild(strip);
+
+      if (gh.repos && gh.repos.length > 0) {
+        const grid = el('div', { class: 'repo-grid' });
+        for (const repo of gh.repos) {
+          const ab = repo.assetBreakdown || {};
+          const osTags = [
+            ['EXE', ab.exe],
+            ['MSI', ab.msi],
+            ['MSIX', ab.msix],
+            ['APK', ab.apk],
+            ['MAC', ab.mac],
+            ['LINUX', ab.linux],
+            ['ZIP', ab.archive],
+            ['CHK', ab.checksum],
+          ].filter(([, count]) => Number(count) > 0);
+
+          const repoUrl = safeHref(repo.url);
+          const card = el(
+            'div',
+            { class: 'repo-card' },
+            el(
+              'div',
+              { class: 'repo-card-head' },
+              repoUrl
+                ? el('a', { class: 'repo-name', href: repoUrl, target: '_blank', rel: 'noopener noreferrer', text: repo.repo })
+                : el('span', { class: 'repo-name', text: repo.repo }),
+              el('span', { class: 'pill pill-cyan mono', text: repo.latestTag || 'No tag' })
+            ),
+            el(
+              'div',
+              { class: 'repo-stats' },
+              el('span', {}, 'Human: ', el('strong', { text: fmtInt(repo.estHumanInstalls) })),
+              el('span', {}, 'Installers: ', el('strong', { text: fmtInt(repo.installerDownloads) })),
+              el('span', {}, 'Raw: ', el('strong', { text: fmtInt(repo.totalDownloads) })),
+              el('span', {}, 'Stars: ', el('strong', { text: fmtInt(repo.stars) }))
+            ),
+            osTags.length > 0
+              ? el(
+                  'div',
+                  { class: 'os-pills' },
+                  ...osTags.map(([k, v]) => el('span', { class: k === 'CHK' ? 'pill' : 'pill pill-gh', text: `${k} ${fmtInt(v)}` }))
+                )
+              : null
+          );
+
+          if (repo.latestAssets && repo.latestAssets.length > 0) {
+            const assetList = el('div', { class: 'asset-list' });
+            for (const a of repo.latestAssets) {
+              assetList.appendChild(
+                el(
+                  'div',
+                  { class: 'asset-row' },
+                  el('span', { class: 'asset-name', title: a.name, text: a.name }),
+                  el(
+                    'span',
+                    { class: 'mono' },
+                    a.isInstaller
+                      ? `${fmtInt(a.estHumanInstalls)} human (${fmtInt(a.downloadCount)} raw)`
+                      : `${fmtInt(a.downloadCount)} checksum`
+                  )
+                )
+              );
+            }
+            card.appendChild(
+              el(
+                'details',
+                { class: 'asset-details' },
+                el('summary', { text: `Latest release assets (${repo.latestAssets.length})` }),
+                assetList
+              )
+            );
+          }
+
+          grid.appendChild(card);
+        }
+        body.appendChild(grid);
+      }
+
+      if (gh.trackedPrs && gh.trackedPrs.length > 0) {
+        const prStrip = el('div', { class: 'pr-strip' });
+        for (const pr of gh.trackedPrs) {
+          const prHref = safeHref(pr.url);
+          const statusCls = pr.status === 'Merged' ? 'pill pill-green' : pr.status === 'Open' ? 'pill pill-cyan' : 'pill';
+          prStrip.appendChild(
+            el(
+              'div',
+              { class: 'pr-row' },
+              el(
+                'div',
+                { class: 'comment-author-wrap' },
+                el('span', { class: statusCls, text: pr.status }),
+                prHref
+                  ? el('a', { href: prHref, target: '_blank', rel: 'noopener noreferrer', text: `${pr.repo} #${pr.number}` })
+                  : el('span', { class: 'mono', text: `${pr.repo} #${pr.number}` }),
+                el('span', { text: pr.title })
+              ),
+              el(
+                'div',
+                { class: 'os-pills' },
+                ...(pr.labels || []).slice(0, 3).map((lb) =>
+                  el('span', { class: /passed/i.test(lb) ? 'pill pill-green' : 'pill', text: lb })
+                )
+              )
+            )
+          );
+        }
+        body.appendChild(prStrip);
+      }
+    }
+  }
+
+  if (pkgConfigured) {
+    const pkgGrid = el('div', { class: 'pkg-grid' });
+    for (const item of pkgs.items) {
+      const href = safeHref(item.url);
+      const regBadge = item.registry === 'npm' ? 'pill-red' : item.registry === 'pypi' ? 'pill-cyan' : 'pill-fb';
+      const primaryMetric = item.registry === 'docker'
+        ? `${fmtInt(item.total)} total pulls`
+        : `${fmtInt(item.monthly)} / 30d`;
+      const secondaryMetric = item.registry === 'docker'
+        ? `${fmtInt(item.stars)} Docker stars`
+        : `${fmtInt(item.weekly)} / 7d`;
+
+      pkgGrid.appendChild(
+        el(
+          'div',
+          { class: 'pkg-card' },
+          el(
+            'div',
+            { class: 'repo-card-head' },
+            href
+              ? el('a', { class: 'repo-name mono', href, target: '_blank', rel: 'noopener noreferrer', text: item.name })
+              : el('span', { class: 'repo-name mono', text: item.name }),
+            el('span', { class: `pill ${regBadge}`, text: item.registry.toUpperCase() })
+          ),
+          item.ok
+            ? el(
+                'div',
+                { class: 'repo-stats' },
+                el('strong', { text: primaryMetric }),
+                el('span', { text: secondaryMetric })
+              )
+            : el('div', { class: 'field-hint', text: item.error || 'Unavailable' })
+        )
+      );
+    }
+    body.appendChild(pkgGrid);
+  }
+}
+
+function renderFunnel(snap) {
+  const panel = $('funnelPanel');
+  const fn = snap.funnel;
+  if (!fn || !fn.configured) {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  panel.classList.remove('hidden');
+  $('funnelTitle').textContent = fn.label || 'Store & Funnel';
+  const meta = $('funnelMeta');
+  const body = $('funnelBody');
+  meta.textContent = '';
+  body.textContent = '';
+
+  meta.appendChild(el('span', { class: 'pill pill-green', text: 'Zero-PII Verified' }));
+  meta.appendChild(el('span', { class: 'pill mono', text: `${fn.windowDays || 30}d Window` }));
+
+  if (!fn.ok) {
+    body.appendChild(el('div', { class: 'empty-state', text: `Funnel endpoint warning: ${fn.error || 'Unavailable'}` }));
+    return;
+  }
+
+  body.appendChild(
+    el(
+      'div',
+      { class: 'metric-strip' },
+      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Gross Revenue' }), el('div', { class: 'mini-metric-val', text: fn.grossRevenueFormatted || '$0.00' })),
+      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Completed Orders' }), el('div', { class: 'mini-metric-val', text: fmtInt(fn.ordersCount) })),
+      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Checkout Clicks' }), el('div', { class: 'mini-metric-val', text: fmtInt(fn.checkoutClicks) })),
+      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Conversion Rate' }), el('div', { class: 'mini-metric-val', text: `${Number(fn.overallConversionPct || 0).toFixed(2)}%` }))
+    )
+  );
+
+  if (fn.products && fn.products.length > 0) {
+    const table = el(
+      'table',
+      { class: 'data-table' },
+      el(
+        'thead',
+        {},
+        el(
+          'tr',
+          {},
+          el('th', { text: 'Product' }),
+          el('th', { class: 'num-col', text: 'Downloads' }),
+          el('th', { class: 'num-col', text: 'Clicks' }),
+          el('th', { class: 'num-col', text: 'Orders' }),
+          el('th', { class: 'num-col', text: 'Gross' }),
+          el('th', { class: 'num-col', text: 'Conv.' })
+        )
+      ),
+      el(
+        'tbody',
+        {},
+        ...fn.products.map((p) =>
+          el(
+            'tr',
+            {},
+            el('td', { text: p.label || p.product }),
+            el('td', { class: 'num-col', text: fmtInt(p.downloads) }),
+            el('td', { class: 'num-col', text: fmtInt(p.checkoutClicks) }),
+            el('td', { class: 'num-col', text: fmtInt(p.completedOrders) }),
+            el('td', { class: 'num-col mono', text: p.grossFormatted || '$0.00' }),
+            el('td', { class: 'num-col', text: `${Number(p.conversionPct || 0).toFixed(2)}%` })
+          )
+        )
+      )
+    );
+    body.appendChild(el('div', { class: 'table-wrap' }, table));
+  }
+}
+
+function renderInbox(snap) {
+  const comments = Array.isArray(snap.comments) ? snap.comments : [];
+  const filtersEl = $('inboxFilters');
+  const body = $('inboxBody');
+  const meta = $('inboxMeta');
+  filtersEl.textContent = '';
+  body.textContent = '';
+  meta.textContent = '';
+
+  const filteredByOwner = state.hideOwner ? comments.filter((c) => !c.isOwner) : comments;
+  const counts = { all: filteredByOwner.length, youtube: 0, instagram: 0, facebook: 0, x: 0 };
+  for (const c of filteredByOwner) {
+    if (counts[c.platform] !== undefined) counts[c.platform] += 1;
+  }
+
+  const visible = state.commentFilter === 'all'
+    ? filteredByOwner
+    : filteredByOwner.filter((c) => c.platform === state.commentFilter);
+
+  meta.appendChild(
+    el('span', {
+      class: 'pill mono',
+      text: state.commentFilter === 'all' ? `${visible.length} Showing` : `${visible.length} of ${counts.all} Showing`,
+    })
+  );
+
+  for (const key of ['all', 'youtube', 'instagram', 'facebook', 'x']) {
+    const label = key === 'all' ? 'All' : PLATFORM_META[key].label;
+    const btn = el('button', {
+      type: 'button',
+      class: `filter-pill${state.commentFilter === key ? ' active' : ''}`,
+      text: `${label} (${counts[key]})`,
+      onClick: () => {
+        state.commentFilter = key;
+        renderInbox(state.snapshot);
+      },
+    });
+    filtersEl.appendChild(btn);
+  }
+
+  if (visible.length === 0) {
+    body.appendChild(
+      el('div', {
+        class: 'empty-state',
+        text: 'No matching comments in the inbox right now. Outside comments from YouTube Data API, Instagram, Facebook, and X appear here automatically.',
+      })
+    );
+    return;
+  }
+
+  for (const c of visible) {
+    const pm = PLATFORM_META[c.platform] || { label: c.platformLabel || c.platform, pill: '' };
+    const postHref = safeHref(c.postUrl);
+    const card = el('div', { class: `comment-card${c.isNew ? ' is-new' : ''}` });
+
+    card.appendChild(
+      el(
+        'div',
+        { class: 'comment-head' },
+        el(
+          'div',
+          { class: 'comment-author-wrap' },
+          el('span', { class: `pill ${pm.pill}`, text: pm.short || pm.label }),
+          el('span', { class: 'comment-author', text: c.author || 'Unknown' }),
+          c.isNew ? el('span', { class: 'pill pill-cyan', text: 'NEW' }) : null,
+          c.isOwner ? el('span', { class: 'pill', text: 'YOU' }) : null
+        ),
+        el('span', { class: 'comment-time', text: fmtRelativeTime(c.createdAt) })
+      )
+    );
+
+    card.appendChild(el('div', { class: 'comment-text', text: c.text || '' }));
+
+    if (c.postTitle) {
+      card.appendChild(
+        el(
+          'div',
+          { class: 'comment-context' },
+          'On: ',
+          postHref
+            ? el('a', { href: postHref, target: '_blank', rel: 'noopener noreferrer', text: c.postTitle })
+            : el('span', { text: c.postTitle })
+        )
+      );
+    }
+
+    if (c.canReplyDirect) {
+      const statusNode = el('div', { class: 'reply-status hidden' });
+      const input = el('input', {
+        type: 'text',
+        class: 'reply-input',
+        placeholder: snap.demoMode ? 'Demo mode (connect accounts to send real replies)' : `Reply directly via official ${pm.label} API...`,
+        maxlength: '280',
+        disabled: Boolean(snap.demoMode),
+      });
+      const sendBtn = el('button', {
+        type: 'submit',
+        class: 'btn btn-sm btn-primary',
+        text: 'Reply',
+        disabled: Boolean(snap.demoMode),
+      });
+      const form = el(
+        'form',
+        {
+          class: 'reply-form',
+          onSubmit: async (ev) => {
+            ev.preventDefault();
+            const message = input.value.trim();
+            if (!message) return;
+            sendBtn.disabled = true;
+            sendBtn.textContent = 'Sending...';
+            statusNode.classList.add('hidden');
+            const out = await apiJson('/api/reply', {
+              method: 'POST',
+              body: JSON.stringify({ platform: c.platform, commentId: c.id, message }),
+            });
+            sendBtn.disabled = false;
+            sendBtn.textContent = 'Reply';
+            if (out.ok) {
+              input.value = '';
+              statusNode.textContent = 'Reply posted via official API.';
+              statusNode.className = 'reply-status';
+              showToast(`Reply posted on ${pm.label}`);
+            } else {
+              statusNode.textContent = out.error || 'Reply failed.';
+              statusNode.className = 'reply-status is-err';
+            }
+          },
+        },
+        input,
+        sendBtn
+      );
+      card.appendChild(form);
+      card.appendChild(statusNode);
+    } else if (postHref) {
+      card.appendChild(
+        el(
+          'div',
+          {},
+          el('a', { class: 'quick-link', href: postHref, target: '_blank', rel: 'noopener noreferrer', text: `Open in ${pm.label}` })
+        )
+      );
+    }
+
+    body.appendChild(card);
+  }
+}
+
+function renderPlatforms(snap) {
+  const body = $('platformsBody');
+  const meta = $('platformsMeta');
+  body.textContent = '';
+  meta.textContent = '';
+
+  const order = ['youtube', 'instagram', 'facebook', 'tiktok', 'x'];
+  const active = [];
+  const unconfigured = [];
+
+  for (const key of order) {
+    const p = snap.platforms?.[key];
+    if (!p || p.unconfigured) unconfigured.push(PLATFORM_META[key].label);
+    else active.push([key, p]);
+  }
+
+  meta.appendChild(el('span', { class: 'pill pill-green mono', text: `${active.filter(([, p]) => p.ok).length} Connected` }));
+
+  for (const [key, p] of active) {
+    const pm = PLATFORM_META[key];
+    const badgeText = !p.ok
+      ? 'ERROR'
+      : p.apiMode === 'atom_feed'
+        ? 'ZERO-KEY ATOM'
+        : p.insightsMissingScope || p.missingScope
+          ? 'PARTIAL SCOPE'
+          : 'LIVE';
+    const badgeCls = !p.ok
+      ? 'pill-red'
+      : p.apiMode === 'atom_feed'
+        ? 'pill-cyan'
+        : p.insightsMissingScope || p.missingScope
+          ? 'pill-gold'
+          : 'pill-green';
+
+    const href = safeHref(p.url);
+    const card = el(
+      'div',
+      { class: 'platform-card' },
+      el(
+        'div',
+        { class: 'platform-card-head' },
+        el(
+          'div',
+          { class: 'comment-author-wrap' },
+          el('span', { class: `pill ${pm.pill}`, text: pm.label }),
+          href
+            ? el('a', { href, target: '_blank', rel: 'noopener noreferrer', text: p.handle || pm.label })
+            : el('span', { text: p.handle || pm.label })
+        ),
+        el('span', { class: `pill ${badgeCls}`, text: badgeText })
+      )
+    );
+
+    if (!p.ok) {
+      card.appendChild(el('div', { class: 'field-hint', text: p.error || 'Connection error' }));
+    } else {
+      const s = p.stats || {};
+      const statSpans = [
+        el('span', {}, 'Views: ', el('strong', { text: fmtInt(s.views) })),
+        el('span', {}, 'Likes: ', el('strong', { text: fmtInt(s.likes) })),
+        el('span', {}, 'Followers: ', el('strong', { text: fmtInt(s.followers) })),
+      ];
+      if (s.reach) statSpans.push(el('span', {}, 'Reach: ', el('strong', { text: fmtInt(s.reach) })));
+      card.appendChild(el('div', { class: 'platform-stats-row' }, ...statSpans));
+
+      if (p.insightsHint || p.scopeHint) {
+        card.appendChild(el('div', { class: 'field-hint', text: p.insightsHint || p.scopeHint }));
+      }
+
+      const items = (p.items || []).slice(0, 3);
+      if (items.length > 0) {
+        const list = el('div', { class: 'post-list' });
+        for (const it of items) {
+          const itemHref = safeHref(it.url);
+          list.appendChild(
+            el(
+              'div',
+              { class: 'post-row' },
+              itemHref
+                ? el('a', { class: 'post-title', href: itemHref, target: '_blank', rel: 'noopener noreferrer', text: it.title || 'Untitled', title: it.title })
+                : el('span', { class: 'post-title', text: it.title || 'Untitled' }),
+              el('span', { class: 'post-metrics', text: `${fmtCompact(it.views)} v | ${fmtCompact(it.likes)} l` })
+            )
+          );
+        }
+        card.appendChild(list);
+      }
+    }
+
+    body.appendChild(card);
+  }
+
+  if (unconfigured.length > 0) {
+    body.appendChild(
+      el(
+        'div',
+        { class: 'unconfigured-strip' },
+        el('span', { text: `Optional official APIs not connected yet: ${unconfigured.join(', ')}` }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: 'Connect in Vault', onClick: () => openSettingsModal() })
+      )
+    );
+  }
+}
+
+function renderAll(snap) {
+  state.snapshot = snap;
+  state.demoMode = Boolean(snap.demoMode);
+  renderHeaderAndBanner(snap);
+  renderKpis(snap);
+  renderShowdown(snap);
+  renderReleasesAndPackages(snap);
+  renderFunnel(snap);
+  renderInbox(snap);
+  renderPlatforms(snap);
+
+  if (snap.needsOnboarding && !snap.demoMode && !state.onboardingDismissed) {
+    openOnboardingModal();
+  }
+}
+
+/* ============================================================
+ * OLED Growth / Launch Flex Card Canvas Studio
+ * ============================================================ */
+
+function fitText(ctx, text, maxWidth) {
+  const str = String(text || '');
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  let cut = str;
+  while (cut.length > 4 && ctx.measureText(`${cut}...`).width > maxWidth) {
+    cut = cut.slice(0, -1);
+  }
+  return `${cut}...`;
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function renderFlexCanvas() {
+  const snap = state.snapshot;
+  if (!snap) return;
+  const canvas = $('flexCanvas');
+  const isSquare = state.flex.format === 'square';
+  const W = isSquare ? 1080 : 1200;
+  const H = isSquare ? 1080 : 675;
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W;
+    canvas.height = H;
+  }
+
+  const ctx = canvas.getContext('2d');
+  const theme = ACCENT_THEMES[state.flex.accent] || ACCENT_THEMES.cyan;
+  const pad = isSquare ? 56 : 46;
+
+  // Pure #000000 OLED canvas
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle architectural corner frame
+  ctx.strokeStyle = '#182436';
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 20, 20, W - 40, H - 40, 20);
+  ctx.stroke();
+
+  // Top accent bar
+  ctx.fillStyle = theme.primary;
+  drawRoundedRect(ctx, 20, 20, W - 40, 6, 3);
+  ctx.fill();
+
+  // Header pulse mark + title
+  const pulseX = pad;
+  const pulseY = isSquare ? pad + 8 : pad + 2;
+  ctx.strokeStyle = theme.primary;
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pulseX, pulseY + 18);
+  ctx.lineTo(pulseX + 10, pulseY + 18);
+  ctx.lineTo(pulseX + 15, pulseY + 4);
+  ctx.lineTo(pulseX + 22, pulseY + 30);
+  ctx.lineTo(pulseX + 28, pulseY + 11);
+  ctx.lineTo(pulseX + 33, pulseY + 18);
+  ctx.lineTo(pulseX + 44, pulseY + 18);
+  ctx.stroke();
+
+  const subtitle = state.flex.subtitle.trim() || snap.brandName || 'My Studio';
+  ctx.fillStyle = theme.primary;
+  ctx.font = '700 20px "Segoe UI", -apple-system, sans-serif';
+  ctx.fillText(fitText(ctx, subtitle.toUpperCase(), W - pad * 2 - 220), pulseX + 58, pulseY + 25);
+
+  // Date stamp pill on top right
+  const stamp = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  ctx.font = '600 17px Consolas, monospace';
+  const stampW = ctx.measureText(stamp).width + 28;
+  ctx.fillStyle = '#0A0F18';
+  ctx.strokeStyle = '#24344B';
+  ctx.lineWidth = 1.5;
+  drawRoundedRect(ctx, W - pad - stampW, pulseY, stampW, 34, 17);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#9BB0C9';
+  ctx.fillText(stamp, W - pad - stampW + 14, pulseY + 23);
+
+  // Headline
+  const headlineY = isSquare ? pulseY + 78 : pulseY + 66;
+  ctx.fillStyle = '#F5F8FD';
+  ctx.font = isSquare ? '800 46px "Segoe UI", -apple-system, sans-serif' : '800 40px "Segoe UI", -apple-system, sans-serif';
+  ctx.fillText(fitText(ctx, state.flex.headline || 'Build-in-Public Telemetry', W - pad * 2), pad, headlineY);
+
+  // Assemble chosen stat tiles
+  const t = snap.totals || {};
+  const d = snap.deltas || {};
+  const tiles = [];
+  if (state.flex.showViews) {
+    tiles.push({
+      label: 'TOTAL TRACKED VIEWS',
+      value: fmtInt(t.views),
+      sub: d.views > 0 ? `+${fmtInt(d.views)} recent | ${fmtInt(t.likes)} likes` : `${fmtInt(t.likes)} likes across platforms`,
+      accent: theme.primary,
+    });
+  }
+  if (state.flex.showInstalls) {
+    tiles.push({
+      label: 'EST. HUMAN INSTALLS',
+      value: fmtInt(t.githubHumanInstalls),
+      sub: `${fmtInt(t.githubDownloads)} raw GH | bot hits filtered`,
+      accent: '#22E58A',
+    });
+  }
+  if (state.flex.showStars) {
+    tiles.push({
+      label: 'GITHUB STARS',
+      value: fmtInt(t.githubStars),
+      sub: `${fmtInt(t.followers)} total followers`,
+      accent: '#FFB020',
+    });
+  }
+  if (state.flex.showPackages) {
+    tiles.push({
+      label: 'PACKAGE DOWNLOADS (30D)',
+      value: fmtInt(t.packageMonthlyDownloads),
+      sub: `${fmtInt(snap.packages?.stats?.totalDockerPulls || 0)} Docker pulls`,
+      accent: '#4D9BFF',
+    });
+  }
+  if (state.flex.showRevenue && snap.funnel?.configured) {
+    tiles.push({
+      label: 'STORE REVENUE (30D)',
+      value: snap.funnel.grossRevenueFormatted || '$0.00',
+      sub: `${fmtInt(snap.funnel.ordersCount)} orders | ${Number(snap.funnel.overallConversionPct || 0).toFixed(2)}% conv`,
+      accent: '#22E58A',
+    });
+  }
+
+  if (tiles.length === 0) {
+    tiles.push({
+      label: 'TOTAL TRACKED VIEWS',
+      value: fmtInt(t.views),
+      sub: 'Local-first indie telemetry',
+      accent: theme.primary,
+    });
+  }
+
+  const shownTiles = tiles.slice(0, 4);
+  const gridTop = headlineY + (isSquare ? 36 : 22);
+  const gap = isSquare ? 18 : 14;
+  const cols = isSquare ? 2 : Math.min(shownTiles.length, shownTiles.length === 3 ? 3 : 2);
+  const rows = Math.ceil(shownTiles.length / cols);
+  const tileW = (W - pad * 2 - gap * (cols - 1)) / cols;
+  const tileH = isSquare ? (rows === 1 ? 210 : 184) : (rows === 1 ? 186 : 134);
+
+  shownTiles.forEach((tile, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const tx = pad + col * (tileW + gap);
+    const ty = gridTop + row * (tileH + gap);
+
+    ctx.fillStyle = '#080C14';
+    ctx.strokeStyle = '#1C293D';
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, tx, ty, tileW, tileH, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = tile.accent;
+    drawRoundedRect(ctx, tx + 18, ty + 14, 36, 4, 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#8FA1B8';
+    ctx.font = '700 14px "Segoe UI", -apple-system, sans-serif';
+    ctx.fillText(tile.label, tx + 18, ty + (isSquare ? 42 : 38));
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = isSquare ? '700 50px Consolas, monospace' : '700 42px Consolas, monospace';
+    ctx.fillText(fitText(ctx, tile.value, tileW - 36), tx + 18, ty + (isSquare ? (rows === 1 ? 110 : 98) : (rows === 1 ? 104 : 88)));
+
+    ctx.fillStyle = '#7F94AE';
+    ctx.font = '500 15.5px "Segoe UI", -apple-system, sans-serif';
+    ctx.fillText(fitText(ctx, tile.sub, tileW - 36), tx + 18, ty + tileH - (isSquare ? 22 : 18));
+  });
+
+  // Optional Top Video Showdown Banner
+  const afterGridY = gridTop + rows * tileH + (rows - 1) * gap + (isSquare ? 22 : 16);
+  const footerY = H - (isSquare ? 46 : 38);
+  const topShowdown = snap.showdown?.rows?.[0] || null;
+  const availShowdownH = footerY - 30 - afterGridY;
+
+  if (state.flex.showShowdown && topShowdown && availShowdownH >= 112) {
+    const boxH = Math.min(isSquare ? 245 : 136, availShowdownH);
+    ctx.fillStyle = '#070B12';
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, pad, afterGridY, W - pad * 2, boxH, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    const winMeta = topShowdown.winner ? PLATFORM_META[topShowdown.winner] : null;
+    ctx.fillStyle = theme.primary;
+    ctx.font = '700 14px "Segoe UI", -apple-system, sans-serif';
+    ctx.fillText('TOP CROSS-PLATFORM VIDEO SHOWDOWN', pad + 20, afterGridY + 28);
+
+    if (winMeta) {
+      const pillTxt = `WINNER: ${winMeta.label.toUpperCase()} (${topShowdown.winnerSharePct}%)`;
+      ctx.font = '700 14px Consolas, monospace';
+      const pw = ctx.measureText(pillTxt).width + 24;
+      ctx.fillStyle = 'rgba(255, 176, 32, 0.16)';
+      ctx.strokeStyle = 'rgba(255, 176, 32, 0.55)';
+      drawRoundedRect(ctx, W - pad - pw - 18, afterGridY + 12, pw, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFB020';
+      ctx.fillText(pillTxt, W - pad - pw - 6, afterGridY + 31);
+    }
+
+    ctx.fillStyle = '#F2F6FC';
+    ctx.font = '700 22px "Segoe UI", -apple-system, sans-serif';
+    ctx.fillText(fitText(ctx, topShowdown.title, W - pad * 2 - 40), pad + 20, afterGridY + 62);
+
+    const plats = Object.values(topShowdown.byPlatform || {}).sort((a, b) => b.views - a.views);
+    if (isSquare && boxH >= 200) {
+      let rowY = afterGridY + 104;
+      const maxViews = Math.max(1, plats[0]?.views || 1);
+      for (const item of plats.slice(0, 4)) {
+        const pm = PLATFORM_META[item.platform] || { label: item.platform, color: theme.primary };
+        ctx.fillStyle = '#B2C3D8';
+        ctx.font = '600 17px Consolas, monospace';
+        ctx.fillText(pm.short.padEnd(4, ' '), pad + 20, rowY);
+
+        const barX = pad + 82;
+        const barMaxW = W - pad * 2 - 230;
+        const barW = Math.max(12, Math.round((item.views / maxViews) * barMaxW));
+        ctx.fillStyle = '#121B29';
+        drawRoundedRect(ctx, barX, rowY - 14, barMaxW, 18, 6);
+        ctx.fill();
+        ctx.fillStyle = pm.color;
+        drawRoundedRect(ctx, barX, rowY - 14, barW, 18, 6);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${fmtInt(item.views)} views`, W - pad - 20, rowY);
+        ctx.textAlign = 'left';
+        rowY += 32;
+      }
+    } else {
+      let chipX = pad + 20;
+      const chipY = afterGridY + 84;
+      for (const item of plats.slice(0, 5)) {
+        const pm = PLATFORM_META[item.platform] || { short: item.platform, color: theme.primary };
+        const txt = `${pm.short}: ${fmtCompact(item.views)}`;
+        ctx.font = '700 15px Consolas, monospace';
+        const cw = ctx.measureText(txt).width + 24;
+        if (chipX + cw > W - pad - 18) break;
+        ctx.fillStyle = '#0F1623';
+        ctx.strokeStyle = item.platform === topShowdown.winner ? '#FFB020' : '#25364F';
+        ctx.lineWidth = 1.25;
+        drawRoundedRect(ctx, chipX, chipY, cw, 32, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = pm.color;
+        ctx.fillText(txt, chipX + 12, chipY + 21);
+        chipX += cw + 10;
+      }
+    }
+  }
+
+  // Footer
+  ctx.fillStyle = '#60738C';
+  ctx.font = '600 16px Consolas, monospace';
+  ctx.fillText('LOCAL-FIRST TELEMETRY | ZERO CLOUD TRACKERS', pad, footerY);
+
+  if (state.flex.showWatermark) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = theme.primary;
+    ctx.font = '700 17px Consolas, monospace';
+    ctx.fillText('boobyte.com/pulse', W - pad, footerY);
+    ctx.textAlign = 'left';
+  }
+}
+
+function openFlexModal() {
+  if (!state.snapshot) return;
+  if (!state.flex.subtitle) {
+    state.flex.subtitle = state.snapshot.brandName || 'My Studio';
+  }
+  $('flexHeadline').value = state.flex.headline;
+  $('flexSubtitle').value = state.flex.subtitle;
+  $('chkFlexViews').checked = state.flex.showViews;
+  $('chkFlexInstalls').checked = state.flex.showInstalls;
+  $('chkFlexStars').checked = state.flex.showStars;
+  $('chkFlexPackages').checked = state.flex.showPackages;
+  $('chkFlexShowdown').checked = state.flex.showShowdown;
+  $('chkFlexRevenue').checked = state.flex.showRevenue;
+  $('chkFlexWatermark').checked = state.flex.showWatermark;
+  $('flexModal').classList.remove('hidden');
+  renderFlexCanvas();
+}
+
+/* ============================================================
+ * Modals (Onboarding & Settings/Vault)
+ * ============================================================ */
+
+function openOnboardingModal() {
+  const cfg = state.config || {};
+  $('obBrandName').value = cfg.brandName && cfg.brandName !== 'My Studio' ? cfg.brandName : '';
+  $('obGithubOwner').value = cfg.github?.owner || '';
+  $('obYoutubeInput').value = cfg.youtube?.channelInput || '';
+  $('obNpm').value = (cfg.packages?.npm || []).join(', ');
+  $('obPypi').value = (cfg.packages?.pypi || []).join(', ');
+  $('onboardingModal').classList.remove('hidden');
+}
+
+function renderVaultFields() {
+  const wrap = $('vaultFields');
+  wrap.textContent = '';
+
+  for (const spec of VAULT_SPEC) {
+    const isSaved = Boolean(state.credentials?.[spec.key]);
+    const input = el('input', {
+      id: `vault_${spec.key}`,
+      class: 'input mono',
+      type: 'password',
+      autocomplete: 'off',
+      placeholder: isSaved ? 'Saved in encrypted vault (leave blank to keep)' : 'Not set',
+    });
+
+    const clearBtn = isSaved
+      ? el('button', {
+          type: 'button',
+          class: 'btn btn-sm btn-danger',
+          text: 'Clear',
+          onClick: async () => {
+            const res = await apiJson('/api/credentials', {
+              method: 'POST',
+              body: JSON.stringify({ [spec.key]: '' }),
+            });
+            if (res.ok) {
+              state.credentials = res.status || {};
+              renderVaultFields();
+              showToast(`Cleared ${spec.key} from local vault.`);
+            }
+          },
+        })
+      : null;
+
+    wrap.appendChild(
+      el(
+        'div',
+        { class: 'field' },
+        el(
+          'label',
+          { for: `vault_${spec.key}` },
+          el('span', { text: spec.label }),
+          el('span', { class: isSaved ? 'pill pill-green' : 'pill', text: isSaved ? 'Saved' : 'Not set' })
+        ),
+        el('div', { class: 'secret-row' }, input, clearBtn)
+      )
+    );
+  }
+}
+
+async function openSettingsModal() {
+  const cfgRes = await apiJson('/api/config');
+  if (cfgRes.ok) {
+    state.config = cfgRes.config;
+    state.credentials = cfgRes.credentials || {};
+    state.dataDir = cfgRes.dataDir || '';
+  }
+
+  const c = state.config || {};
+  $('settingsDataDir').textContent = `Local data directory: ${state.dataDir || 'local app data'}`;
+  $('cfgBrandName').value = c.brandName || '';
+  $('cfgBrandTagline').value = c.brandTagline || '';
+  $('cfgGithubOwner').value = c.github?.owner || '';
+  $('cfgGithubCrawler').value = String(c.github?.crawlerHitsPerAsset ?? 3);
+  $('cfgGithubRepos').value = (c.github?.repos || []).join(', ');
+  $('cfgGithubPrRepos').value = (c.github?.prRepos || []).join(', ');
+  $('cfgNpm').value = (c.packages?.npm || []).join(', ');
+  $('cfgPypi').value = (c.packages?.pypi || []).join(', ');
+  $('cfgDocker').value = (c.packages?.docker || []).join(', ');
+  $('cfgYoutubeInput').value = c.youtube?.channelInput || c.youtube?.channelId || '';
+  $('cfgIgUserId').value = c.meta?.igUserId || '';
+  $('cfgIgHandle').value = c.meta?.igHandle || '';
+  $('cfgFbPageId').value = c.meta?.fbPageId || '';
+  $('cfgFbPageUrl').value = c.meta?.fbPageUrl || '';
+  $('cfgTiktokHandle').value = c.tiktok?.handle || '';
+  $('cfgXHandle').value = c.x?.handle || '';
+  $('cfgFunnelUrl').value = c.funnel?.url || '';
+  $('cfgFunnelLabel').value = c.funnel?.label || 'Store & Funnel';
+
+  renderVaultFields();
+  $('settingsModal').classList.remove('hidden');
+}
+
+/* ============================================================
+ * Data Fetching & Event Wiring
+ * ============================================================ */
+
+async function loadSnapshot(force = false) {
+  const refreshBtn = $('btnRefresh');
+  refreshBtn.disabled = true;
+  refreshBtn.textContent = force ? 'Refreshing...' : 'Loading...';
+  try {
+    const snap = await apiJson(force ? '/api/snapshot?refresh=1' : '/api/snapshot');
+    if (snap.ok) {
+      renderAll(snap);
+    } else {
+      showToast(snap.error || 'Failed to fetch telemetry.', true);
+    }
+  } finally {
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = 'Refresh Live';
+  }
+}
+
+async function setDemoMode(enabled) {
+  const res = await apiJson('/api/demo', {
+    method: 'POST',
+    body: JSON.stringify({ enabled: Boolean(enabled) }),
+  });
+  if (res.ok && res.snapshot) {
+    renderAll(res.snapshot);
+    showToast(enabled ? 'Live Demo Mode active.' : 'Switched back to your local cockpit.');
+  }
+}
+
+function wireEvents() {
+  $('btnRefresh').addEventListener('click', () => loadSnapshot(true));
+  $('btnFlexCard').addEventListener('click', () => openFlexModal());
+  $('btnSettings').addEventListener('click', () => openSettingsModal());
+  $('btnDemoToggle').addEventListener('click', () => setDemoMode(!state.demoMode));
+  $('btnConnectFromDemo').addEventListener('click', () => openOnboardingModal());
+
+  $('btnMarkSeen').addEventListener('click', async () => {
+    const res = await apiJson('/api/mark-seen', { method: 'POST', body: '{}' });
+    if (res.ok) {
+      if (res.snapshot) renderAll(res.snapshot);
+      showToast(res.demoMode ? 'Demo mode: baseline unchanged.' : 'Baseline saved and all comments marked seen.');
+    }
+  });
+
+  $('btnQuit').addEventListener('click', async () => {
+    await apiJson('/api/shutdown', { method: 'POST', body: '{}' });
+    showToast('BooByte Pulse server stopped. You can close this tab.');
+  });
+
+  $('chkHideOwner').addEventListener('change', (ev) => {
+    state.hideOwner = ev.target.checked;
+    if (state.snapshot) renderInbox(state.snapshot);
+  });
+
+  // Onboarding modal events
+  $('btnCloseOnboarding').addEventListener('click', () => {
+    state.onboardingDismissed = true;
+    $('onboardingModal').classList.add('hidden');
+  });
+
+  $('btnOnboardingDemo').addEventListener('click', async () => {
+    state.onboardingDismissed = true;
+    $('onboardingModal').classList.add('hidden');
+    await setDemoMode(true);
+  });
+
+  $('onboardingForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const ghOwner = $('obGithubOwner').value.trim().replace(/^@+/, '');
+    const ytInput = $('obYoutubeInput').value.trim();
+    const npm = parseCsvList($('obNpm').value);
+    const pypi = parseCsvList($('obPypi').value);
+    const brandName = $('obBrandName').value.trim() || (ghOwner ? `${ghOwner} Studio` : 'My Studio');
+
+    if (!ghOwner && !ytInput && npm.length === 0 && pypi.length === 0) {
+      showToast('Enter at least one handle or package, or try Demo Mode.', true);
+      return;
+    }
+
+    const nextConfig = {
+      ...(state.config || {}),
+      brandName,
+      github: { ...(state.config?.github || {}), owner: ghOwner },
+      youtube: {
+        ...(state.config?.youtube || {}),
+        channelInput: ytInput,
+        channelId: /^UC[a-zA-Z0-9_-]{20,}$/.test(ytInput) ? ytInput : '',
+      },
+      packages: { ...(state.config?.packages || {}), npm, pypi },
+      ui: { ...(state.config?.ui || {}), onboardingCompleted: true },
+    };
+
+    const res = await apiJson('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ config: nextConfig, exitDemo: true }),
+    });
+    if (res.ok) {
+      state.config = res.config;
+      state.onboardingDismissed = true;
+      $('onboardingModal').classList.add('hidden');
+      showToast('Sources saved! Fetching live telemetry...');
+      await loadSnapshot(true);
+    } else {
+      showToast(res.error || 'Could not save config.', true);
+    }
+  });
+
+  // Flex Card Studio events
+  $('btnCloseFlex').addEventListener('click', () => $('flexModal').classList.add('hidden'));
+
+  $('btnFlexLandscape').addEventListener('click', () => {
+    state.flex.format = 'landscape';
+    $('btnFlexLandscape').classList.add('active');
+    $('btnFlexSquare').classList.remove('active');
+    renderFlexCanvas();
+  });
+  $('btnFlexSquare').addEventListener('click', () => {
+    state.flex.format = 'square';
+    $('btnFlexSquare').classList.add('active');
+    $('btnFlexLandscape').classList.remove('active');
+    renderFlexCanvas();
+  });
+
+  for (const [btnId, accentKey] of [['btnAccentCyan', 'cyan'], ['btnAccentGreen', 'green'], ['btnAccentGold', 'gold']]) {
+    $(btnId).addEventListener('click', () => {
+      state.flex.accent = accentKey;
+      $('btnAccentCyan').classList.toggle('active', accentKey === 'cyan');
+      $('btnAccentGreen').classList.toggle('active', accentKey === 'green');
+      $('btnAccentGold').classList.toggle('active', accentKey === 'gold');
+      renderFlexCanvas();
+    });
+  }
+
+  $('flexHeadline').addEventListener('input', (ev) => {
+    state.flex.headline = ev.target.value;
+    renderFlexCanvas();
+  });
+  $('flexSubtitle').addEventListener('input', (ev) => {
+    state.flex.subtitle = ev.target.value;
+    renderFlexCanvas();
+  });
+
+  const flexCheckMap = [
+    ['chkFlexViews', 'showViews'],
+    ['chkFlexInstalls', 'showInstalls'],
+    ['chkFlexStars', 'showStars'],
+    ['chkFlexPackages', 'showPackages'],
+    ['chkFlexShowdown', 'showShowdown'],
+    ['chkFlexRevenue', 'showRevenue'],
+    ['chkFlexWatermark', 'showWatermark'],
+  ];
+  for (const [id, prop] of flexCheckMap) {
+    $(id).addEventListener('change', (ev) => {
+      state.flex[prop] = ev.target.checked;
+      renderFlexCanvas();
+    });
+  }
+
+  $('btnDownloadFlex').addEventListener('click', () => {
+    renderFlexCanvas();
+    const canvas = $('flexCanvas');
+    const slug = (state.snapshot?.brandName || 'pulse').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const a = document.createElement('a');
+    a.download = `boobyte-pulse-${slug}-${state.flex.format}.png`;
+    a.href = canvas.toDataURL('image/png');
+    a.click();
+    showToast('OLED Flex Card PNG downloaded.');
+  });
+
+  $('btnCopyFlex').addEventListener('click', async () => {
+    renderFlexCanvas();
+    const canvas = $('flexCanvas');
+    try {
+      if (!navigator.clipboard || typeof window.ClipboardItem === 'undefined') {
+        throw new Error('Clipboard image API unavailable in this browser.');
+      }
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
+      $('flexStatus').textContent = 'Copied PNG to clipboard! Paste directly into X, Discord, or LinkedIn.';
+      showToast('Flex Card PNG copied to clipboard.');
+    } catch {
+      $('flexStatus').textContent = 'Clipboard copy unavailable in this browser context. Use Download PNG instead.';
+      showToast('Use Download PNG to save the image.', true);
+    }
+  });
+
+  // Settings & Vault modal events
+  $('btnCloseSettings').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
+  $('btnCancelSettings').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
+
+  $('settingsForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const nextConfig = {
+      ...(state.config || {}),
+      brandName: $('cfgBrandName').value.trim() || 'My Studio',
+      brandTagline: $('cfgBrandTagline').value.trim() || 'Local-first indie analytics',
+      github: {
+        owner: $('cfgGithubOwner').value.trim().replace(/^@+/, ''),
+        repos: parseCsvList($('cfgGithubRepos').value),
+        prRepos: parseCsvList($('cfgGithubPrRepos').value),
+        crawlerHitsPerAsset: Number($('cfgGithubCrawler').value || 3),
+      },
+      packages: {
+        npm: parseCsvList($('cfgNpm').value),
+        pypi: parseCsvList($('cfgPypi').value),
+        docker: parseCsvList($('cfgDocker').value),
+      },
+      youtube: {
+        ...(state.config?.youtube || {}),
+        channelInput: $('cfgYoutubeInput').value.trim(),
+        channelId: /^UC[a-zA-Z0-9_-]{20,}$/.test($('cfgYoutubeInput').value.trim()) ? $('cfgYoutubeInput').value.trim() : '',
+      },
+      meta: {
+        igUserId: $('cfgIgUserId').value.trim(),
+        igHandle: $('cfgIgHandle').value.trim(),
+        fbPageId: $('cfgFbPageId').value.trim(),
+        fbPageUrl: $('cfgFbPageUrl').value.trim(),
+      },
+      tiktok: {
+        handle: $('cfgTiktokHandle').value.trim(),
+      },
+      x: {
+        handle: $('cfgXHandle').value.trim(),
+      },
+      funnel: {
+        url: $('cfgFunnelUrl').value.trim(),
+        label: $('cfgFunnelLabel').value.trim() || 'Store & Funnel',
+      },
+      ui: {
+        ...(state.config?.ui || {}),
+        onboardingCompleted: true,
+      },
+    };
+
+    const credUpdates = {};
+    for (const spec of VAULT_SPEC) {
+      const val = $(`vault_${spec.key}`)?.value?.trim();
+      if (val) credUpdates[spec.key] = val;
+    }
+
+    const res = await apiJson('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ config: nextConfig, credentials: credUpdates, exitDemo: true }),
+    });
+
+    if (res.ok) {
+      state.config = res.config;
+      state.credentials = res.credentials || {};
+      $('settingsModal').classList.add('hidden');
+      showToast('Configuration and encrypted vault saved.');
+      await loadSnapshot(true);
+    } else {
+      showToast(res.error || 'Failed to save configuration.', true);
+    }
+  });
+
+  // Escape closes any open modal
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      $('flexModal').classList.add('hidden');
+      $('settingsModal').classList.add('hidden');
+      if (!$('onboardingModal').classList.contains('hidden')) {
+        state.onboardingDismissed = true;
+        $('onboardingModal').classList.add('hidden');
+      }
+    }
+  });
+}
+
+async function init() {
+  wireEvents();
+  const cfgRes = await apiJson('/api/config');
+  if (cfgRes.ok) {
+    state.config = cfgRes.config;
+    state.credentials = cfgRes.credentials || {};
+    state.dataDir = cfgRes.dataDir || '';
+  }
+  await loadSnapshot(false);
+}
+
+init();
