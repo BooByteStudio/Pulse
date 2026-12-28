@@ -8,9 +8,27 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $CliScript = Join-Path $RepoRoot 'bin\boobyte-pulse.mjs'
 
-$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-if (-not $nodeCmd) {
-  Write-Error 'Node.js 20.11+ is required on PATH to run BooByte Pulse.'
+$nodeExe = $null
+if ($env:BOOBYTE_PULSE_NODE_EXE -and (Test-Path $env:BOOBYTE_PULSE_NODE_EXE)) {
+  $nodeExe = $env:BOOBYTE_PULSE_NODE_EXE
+}
+if (-not $nodeExe) {
+  $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+  if ($nodeCmd) { $nodeExe = $nodeCmd.Source }
+}
+if (-not $nodeExe) {
+  foreach ($cand in @(
+    "$env:ProgramFiles\nodejs\node.exe",
+    "$env:LOCALAPPDATA\Programs\nodejs\node.exe",
+    "${env:ProgramFiles(x86)}\nodejs\node.exe",
+    "$env:USERPROFILE\.volta\bin\node.exe"
+  )) {
+    if ($cand -and (Test-Path $cand)) { $nodeExe = $cand; break }
+  }
+}
+
+if (-not $nodeExe) {
+  Write-Error 'Node.js 20.11+ is required to run BooByte Pulse.'
   exit 1
 }
 
@@ -19,7 +37,7 @@ if ($DataDir) {
   $cliArgs += @('--data-dir', $DataDir)
 }
 
-$rawJson = & $nodeCmd.Source @cliArgs 2>$null
+$rawJson = & $nodeExe @cliArgs 2>$null
 if (-not $rawJson) { exit 0 }
 
 $data = $null

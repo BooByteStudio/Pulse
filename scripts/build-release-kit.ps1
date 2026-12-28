@@ -29,19 +29,24 @@ foreach ($f in $rootFiles) {
   Copy-Item -Path (Join-Path $RepoRoot $f) -Destination (Join-Path $StageDir $f) -Force
 }
 
-# Create resilient CLI launcher (.cmd) that finds Node.js on PATH or standard Windows install folders
+# Create resilient CLI launcher (.cmd) that checks BOOBYTE_PULSE_NODE_EXE, PATH, and standard Windows locations
 $launchLive = @"
 @echo off
 setlocal
 set "APP_DIR=%~dp0"
 set "NODE_EXE="
-for /f "delims=" %%I in ('where node 2^>nul') do (
-  set "NODE_EXE=%%I"
-  goto :run_node
+if defined BOOBYTE_PULSE_NODE_EXE if exist "%BOOBYTE_PULSE_NODE_EXE%" set "NODE_EXE=%BOOBYTE_PULSE_NODE_EXE%"
+if not defined NODE_EXE (
+  for /f "delims=" %%I in ('where node 2^>nul') do (
+    set "NODE_EXE=%%I"
+    goto :run_node
+  )
 )
-if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_EXE if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
 if not defined NODE_EXE if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "NODE_EXE=%LOCALAPPDATA%\Programs\nodejs\node.exe"
 if not defined NODE_EXE if exist "%ProgramFiles(x86)%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles(x86)%\nodejs\node.exe"
+if not defined NODE_EXE if exist "%USERPROFILE%\.volta\bin\node.exe" set "NODE_EXE=%USERPROFILE%\.volta\bin\node.exe"
+if not defined NODE_EXE if exist "%APPDATA%\nvm\current\node.exe" set "NODE_EXE=%APPDATA%\nvm\current\node.exe"
 :run_node
 if not defined NODE_EXE (
   echo BooByte Pulse requires Node.js 20.11 or newer.
@@ -58,20 +63,68 @@ setlocal
 call "%~dp0BooByte-Pulse.cmd" --demo %*
 "@
 
-# Create zero-console-window VBS launcher for Desktop / Start Menu shortcuts
+# Create zero-console-window VBS launcher with direct Node.js discovery and friendly missing-Node dialog
 $launchSilent = @"
+Option Explicit
+Dim sh, fso, appDir, nodeExe, cand, extraArgs, i, resp, pathParts, pDir
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 appDir = fso.GetParentFolderName(WScript.ScriptFullName)
+nodeExe = ""
+
+Dim customNode
+customNode = sh.ExpandEnvironmentStrings("%BOOBYTE_PULSE_NODE_EXE%")
+If customNode <> "" And customNode <> "%BOOBYTE_PULSE_NODE_EXE%" Then
+  If fso.FileExists(customNode) Then nodeExe = customNode
+End If
+
+If nodeExe = "" Then
+  pathParts = Split(sh.ExpandEnvironmentStrings("%PATH%"), ";")
+  For Each pDir In pathParts
+    pDir = Trim(Replace(pDir, """", ""))
+    If pDir <> "" Then
+      If Right(pDir, 1) = "\" Then pDir = Left(pDir, Len(pDir) - 1)
+      If fso.FileExists(pDir & "\node.exe") Then
+        nodeExe = pDir & "\node.exe"
+        Exit For
+      End If
+    End If
+  Next
+End If
+
+If nodeExe = "" Then
+  Dim candidates
+  candidates = Array( _
+    sh.ExpandEnvironmentStrings("%ProgramFiles%\nodejs\node.exe"), _
+    sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\nodejs\node.exe"), _
+    sh.ExpandEnvironmentStrings("%ProgramFiles(x86)%\nodejs\node.exe"), _
+    sh.ExpandEnvironmentStrings("%USERPROFILE%\.volta\bin\node.exe"), _
+    sh.ExpandEnvironmentStrings("%APPDATA%\nvm\current\node.exe") _
+  )
+  For Each cand In candidates
+    If fso.FileExists(cand) Then
+      nodeExe = cand
+      Exit For
+    End If
+  Next
+End If
+
+If nodeExe = "" Then
+  resp = MsgBox("BooByte Pulse requires Node.js 20.11 or newer." & vbCrLf & vbCrLf & "Open https://nodejs.org/ to download Node.js LTS now?", vbYesNo + vbExclamation, "BooByte Pulse")
+  If resp = vbYes Then
+    sh.Run "https://nodejs.org/", 1, False
+  End If
+  WScript.Quit 1
+End If
+
 extraArgs = ""
 If WScript.Arguments.Count > 0 Then
-  Dim i
   For i = 0 To WScript.Arguments.Count - 1
     extraArgs = extraArgs & " " & WScript.Arguments(i)
   Next
 End If
-cmd = "cmd.exe /c """ & appDir & "\BooByte-Pulse.cmd""" & extraArgs
-sh.Run cmd, 0, False
+
+sh.Run """" & nodeExe & """ """ & appDir & "\bin\boobyte-pulse.mjs""" & extraArgs, 0, False
 "@
 
 Set-Content -Path (Join-Path $StageDir 'BooByte-Pulse.cmd') -Value $launchLive -Encoding Ascii
