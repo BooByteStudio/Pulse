@@ -66,6 +66,7 @@ function fmtCompact(n) {
   const num = Number(n);
   if (!Number.isFinite(num)) return '0';
   const abs = Math.abs(num);
+  if (abs >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
   if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
   if (abs >= 10_000) return `${(num / 1_000).toFixed(1)}K`;
   return Math.round(num).toLocaleString('en-US');
@@ -339,7 +340,17 @@ function renderReleasesAndPackages(snap) {
   if (ghConfigured) {
     meta.appendChild(el('span', { class: gh.ok ? 'pill pill-green' : 'pill pill-red', text: gh.ok ? `@${gh.owner}` : 'GitHub Error' }));
     if (gh.fromCache) meta.appendChild(el('span', { class: 'pill pill-gold', text: gh.rateLimited ? 'Rate-Limit Cache' : 'Cached 5m' }));
-    if (gh.authenticated) meta.appendChild(el('span', { class: 'pill pill-cyan', text: 'Token Active' }));
+    if (gh.authenticated) {
+      meta.appendChild(el('span', { class: 'pill pill-cyan', text: 'Token Active' }));
+    } else if (gh.rateLimited || (typeof gh.rateLimitRemaining === 'number' && gh.rateLimitRemaining <= 10)) {
+      meta.appendChild(
+        el('span', {
+          class: 'pill pill-gold',
+          title: 'GitHub allows 60 unauthenticated requests/hr. Add an optional GITHUB_TOKEN in Settings & Vault for 5,000/hr.',
+          text: `Rate limit low (${gh.rateLimitRemaining ?? 0} left)`,
+        })
+      );
+    }
   }
   if (pkgConfigured) {
     meta.appendChild(el('span', { class: 'pill pill-cyan mono', text: `${pkgs.items.length} Packages` }));
@@ -1054,13 +1065,21 @@ function renderFlexCanvas() {
     });
   }
 
+  const topShowdown = snap.showdown?.rows?.[0] || null;
+  const topRepos = (snap.platforms?.github?.repos || [])
+    .filter((r) => r && r.ok && r.releasesCount > 0)
+    .slice(0, 4);
+  const hasBottomBanner = Boolean(state.flex.showShowdown && (topShowdown || topRepos.length > 0));
+
   const shownTiles = tiles.slice(0, 4);
   const gridTop = headlineY + (isSquare ? 36 : 22);
   const gap = isSquare ? 18 : 14;
   const cols = isSquare ? 2 : Math.min(shownTiles.length, shownTiles.length === 3 ? 3 : 2);
   const rows = Math.ceil(shownTiles.length / cols);
   const tileW = (W - pad * 2 - gap * (cols - 1)) / cols;
-  const tileH = isSquare ? (rows === 1 ? 210 : 184) : (rows === 1 ? 186 : 134);
+  const tileH = hasBottomBanner
+    ? (isSquare ? (rows === 1 ? 210 : 184) : (rows === 1 ? 186 : 134))
+    : (isSquare ? (rows === 1 ? 300 : 265) : (rows === 1 ? 250 : 206));
 
   shownTiles.forEach((tile, idx) => {
     const col = idx % cols;
@@ -1081,24 +1100,27 @@ function renderFlexCanvas() {
 
     ctx.fillStyle = '#8FA1B8';
     ctx.font = '700 14px "Segoe UI", -apple-system, sans-serif';
-    ctx.fillText(tile.label, tx + 18, ty + (isSquare ? 42 : 38));
+    ctx.fillText(tile.label, tx + 18, ty + (isSquare ? 44 : 40));
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = isSquare ? '700 50px Consolas, monospace' : '700 42px Consolas, monospace';
-    ctx.fillText(fitText(ctx, tile.value, tileW - 36), tx + 18, ty + (isSquare ? (rows === 1 ? 110 : 98) : (rows === 1 ? 104 : 88)));
+    const bigFontPx = hasBottomBanner ? (isSquare ? 50 : 42) : (isSquare ? 56 : 52);
+    ctx.font = `700 ${bigFontPx}px Consolas, monospace`;
+    const valY = hasBottomBanner
+      ? (isSquare ? (rows === 1 ? 110 : 98) : (rows === 1 ? 104 : 88))
+      : Math.round(tileH * 0.57);
+    ctx.fillText(fitText(ctx, tile.value, tileW - 36), tx + 18, ty + valY);
 
     ctx.fillStyle = '#7F94AE';
     ctx.font = '500 15.5px "Segoe UI", -apple-system, sans-serif';
-    ctx.fillText(fitText(ctx, tile.sub, tileW - 36), tx + 18, ty + tileH - (isSquare ? 22 : 18));
+    ctx.fillText(fitText(ctx, tile.sub, tileW - 36), tx + 18, ty + tileH - (isSquare ? 24 : 20));
   });
 
-  // Optional Top Video Showdown Banner
+  // Optional Bottom Feature Banner: Top Video Showdown OR Top Released GitHub Repos
   const afterGridY = gridTop + rows * tileH + (rows - 1) * gap + (isSquare ? 22 : 16);
   const footerY = H - (isSquare ? 46 : 38);
-  const topShowdown = snap.showdown?.rows?.[0] || null;
   const availShowdownH = footerY - 30 - afterGridY;
 
-  if (state.flex.showShowdown && topShowdown && availShowdownH >= 112) {
+  if (hasBottomBanner && topShowdown && availShowdownH >= 112) {
     const boxH = Math.min(isSquare ? 245 : 136, availShowdownH);
     ctx.fillStyle = '#070B12';
     ctx.strokeStyle = theme.border;
@@ -1174,6 +1196,84 @@ function renderFlexCanvas() {
         ctx.fillText(txt, chipX + 12, chipY + 21);
         chipX += cw + 10;
       }
+    }
+  } else if (hasBottomBanner && topRepos.length > 0 && availShowdownH >= 112) {
+    const boxH = Math.min(isSquare ? 245 : 136, availShowdownH);
+    ctx.fillStyle = '#070B12';
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, pad, afterGridY, W - pad * 2, boxH, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = theme.primary;
+    ctx.font = '700 14px "Segoe UI", -apple-system, sans-serif';
+    ctx.fillText('TOP GITHUB RELEASES (BOT-FILTERED INSTALLS)', pad + 20, afterGridY + 28);
+
+    const ghOwner = snap.platforms?.github?.owner || '';
+    if (ghOwner) {
+      const pillTxt = `GITHUB.COM/${ghOwner.toUpperCase()}`;
+      ctx.font = '700 13.5px Consolas, monospace';
+      const pw = ctx.measureText(pillTxt).width + 24;
+      ctx.fillStyle = 'rgba(34, 229, 138, 0.14)';
+      ctx.strokeStyle = 'rgba(34, 229, 138, 0.5)';
+      drawRoundedRect(ctx, W - pad - pw - 18, afterGridY + 12, pw, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#22E58A';
+      ctx.fillText(pillTxt, W - pad - pw - 6, afterGridY + 31);
+    }
+
+    if (isSquare && boxH >= 200) {
+      let rowY = afterGridY + 76;
+      const maxInst = Math.max(1, topRepos[0]?.estHumanInstalls || topRepos[0]?.totalDownloads || 1);
+      for (const r of topRepos.slice(0, 4)) {
+        const val = r.estHumanInstalls || r.totalDownloads;
+        ctx.fillStyle = '#F2F6FC';
+        ctx.font = '700 17px "Segoe UI", -apple-system, sans-serif';
+        ctx.fillText(fitText(ctx, `${r.repo} (${r.latestTag})`, 260), pad + 20, rowY);
+
+        const barX = pad + 290;
+        const barMaxW = W - pad * 2 - 445;
+        const barW = Math.max(12, Math.round((val / maxInst) * barMaxW));
+        ctx.fillStyle = '#121B29';
+        drawRoundedRect(ctx, barX, rowY - 14, barMaxW, 18, 6);
+        ctx.fill();
+        ctx.fillStyle = '#22E58A';
+        drawRoundedRect(ctx, barX, rowY - 14, barW, 18, 6);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '600 16px Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${fmtInt(val)} human`, W - pad - 20, rowY);
+        ctx.textAlign = 'left';
+        rowY += 38;
+      }
+    } else {
+      const chipGap = 12;
+      const chipCount = Math.min(topRepos.length, 4);
+      const chipW = Math.floor((W - pad * 2 - 40 - chipGap * (chipCount - 1)) / chipCount);
+      const chipY = afterGridY + 50;
+      const chipH = 66;
+      topRepos.slice(0, chipCount).forEach((r, idx) => {
+        const cx = pad + 20 + idx * (chipW + chipGap);
+        ctx.fillStyle = '#0D1420';
+        ctx.strokeStyle = idx === 0 ? '#22E58A' : '#24344C';
+        ctx.lineWidth = 1.25;
+        drawRoundedRect(ctx, cx, chipY, chipW, chipH, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#F2F6FC';
+        ctx.font = '700 15px "Segoe UI", -apple-system, sans-serif';
+        ctx.fillText(fitText(ctx, r.repo, chipW - 22), cx + 11, chipY + 25);
+
+        ctx.fillStyle = '#22E58A';
+        ctx.font = '700 15px Consolas, monospace';
+        const statTxt = `${fmtCompact(r.estHumanInstalls)} inst | ${r.latestTag}`;
+        ctx.fillText(fitText(ctx, statTxt, chipW - 22), cx + 11, chipY + 50);
+      });
     }
   }
 
@@ -1309,20 +1409,25 @@ async function openSettingsModal() {
  * Data Fetching & Event Wiring
  * ============================================================ */
 
+let snapshotReqSeq = 0;
 async function loadSnapshot(force = false) {
+  const reqId = ++snapshotReqSeq;
   const refreshBtn = $('btnRefresh');
   refreshBtn.disabled = true;
   refreshBtn.textContent = force ? 'Refreshing...' : 'Loading...';
   try {
     const snap = await apiJson(force ? '/api/snapshot?refresh=1' : '/api/snapshot');
+    if (reqId !== snapshotReqSeq) return;
     if (snap.ok) {
       renderAll(snap);
     } else {
       showToast(snap.error || 'Failed to fetch telemetry.', true);
     }
   } finally {
-    refreshBtn.disabled = false;
-    refreshBtn.textContent = 'Refresh Live';
+    if (reqId === snapshotReqSeq) {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = 'Refresh Live';
+    }
   }
 }
 
@@ -1374,8 +1479,10 @@ function wireEvents() {
     await setDemoMode(true);
   });
 
+  let onboardingSaving = false;
   $('onboardingForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (onboardingSaving) return;
     const ghOwner = $('obGithubOwner').value.trim().replace(/^@+/, '');
     const ytInput = $('obYoutubeInput').value.trim();
     const npm = parseCsvList($('obNpm').value);
@@ -1387,31 +1494,46 @@ function wireEvents() {
       return;
     }
 
-    const nextConfig = {
-      ...(state.config || {}),
-      brandName,
-      github: { ...(state.config?.github || {}), owner: ghOwner },
-      youtube: {
-        ...(state.config?.youtube || {}),
-        channelInput: ytInput,
-        channelId: /^UC[a-zA-Z0-9_-]{20,}$/.test(ytInput) ? ytInput : '',
-      },
-      packages: { ...(state.config?.packages || {}), npm, pypi },
-      ui: { ...(state.config?.ui || {}), onboardingCompleted: true },
-    };
+    const submitBtn = ev.submitter || $('onboardingForm').querySelector('button[type="submit"]');
+    onboardingSaving = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Launching...';
+    }
 
-    const res = await apiJson('/api/config', {
-      method: 'POST',
-      body: JSON.stringify({ config: nextConfig, exitDemo: true }),
-    });
-    if (res.ok) {
-      state.config = res.config;
-      state.onboardingDismissed = true;
-      $('onboardingModal').classList.add('hidden');
-      showToast('Sources saved! Fetching live telemetry...');
-      await loadSnapshot(true);
-    } else {
-      showToast(res.error || 'Could not save config.', true);
+    try {
+      const nextConfig = {
+        ...(state.config || {}),
+        brandName,
+        github: { ...(state.config?.github || {}), owner: ghOwner },
+        youtube: {
+          ...(state.config?.youtube || {}),
+          channelInput: ytInput,
+          channelId: /^UC[a-zA-Z0-9_-]{20,}$/.test(ytInput) ? ytInput : '',
+        },
+        packages: { ...(state.config?.packages || {}), npm, pypi },
+        ui: { ...(state.config?.ui || {}), onboardingCompleted: true },
+      };
+
+      const res = await apiJson('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({ config: nextConfig, exitDemo: true }),
+      });
+      if (res.ok) {
+        state.config = res.config;
+        state.onboardingDismissed = true;
+        $('onboardingModal').classList.add('hidden');
+        showToast('Sources saved! Fetching live telemetry...');
+        await loadSnapshot(true);
+      } else {
+        showToast(res.error || 'Could not save config.', true);
+      }
+    } finally {
+      onboardingSaving = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Launch My Cockpit';
+      }
     }
   });
 
@@ -1498,69 +1620,85 @@ function wireEvents() {
   $('btnCloseSettings').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
   $('btnCancelSettings').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
 
+  let settingsSaving = false;
   $('settingsForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const nextConfig = {
-      ...(state.config || {}),
-      brandName: $('cfgBrandName').value.trim() || 'My Studio',
-      brandTagline: $('cfgBrandTagline').value.trim() || 'Local-first indie analytics',
-      github: {
-        owner: $('cfgGithubOwner').value.trim().replace(/^@+/, ''),
-        repos: parseCsvList($('cfgGithubRepos').value),
-        prRepos: parseCsvList($('cfgGithubPrRepos').value),
-        crawlerHitsPerAsset: Number($('cfgGithubCrawler').value || 3),
-      },
-      packages: {
-        npm: parseCsvList($('cfgNpm').value),
-        pypi: parseCsvList($('cfgPypi').value),
-        docker: parseCsvList($('cfgDocker').value),
-      },
-      youtube: {
-        ...(state.config?.youtube || {}),
-        channelInput: $('cfgYoutubeInput').value.trim(),
-        channelId: /^UC[a-zA-Z0-9_-]{20,}$/.test($('cfgYoutubeInput').value.trim()) ? $('cfgYoutubeInput').value.trim() : '',
-      },
-      meta: {
-        igUserId: $('cfgIgUserId').value.trim(),
-        igHandle: $('cfgIgHandle').value.trim(),
-        fbPageId: $('cfgFbPageId').value.trim(),
-        fbPageUrl: $('cfgFbPageUrl').value.trim(),
-      },
-      tiktok: {
-        handle: $('cfgTiktokHandle').value.trim(),
-      },
-      x: {
-        handle: $('cfgXHandle').value.trim(),
-      },
-      funnel: {
-        url: $('cfgFunnelUrl').value.trim(),
-        label: $('cfgFunnelLabel').value.trim() || 'Store & Funnel',
-      },
-      ui: {
-        ...(state.config?.ui || {}),
-        onboardingCompleted: true,
-      },
-    };
-
-    const credUpdates = {};
-    for (const spec of VAULT_SPEC) {
-      const val = $(`vault_${spec.key}`)?.value?.trim();
-      if (val) credUpdates[spec.key] = val;
+    if (settingsSaving) return;
+    const submitBtn = ev.submitter || $('settingsForm').querySelector('button[type="submit"]');
+    settingsSaving = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Saving...';
     }
+    try {
+      const nextConfig = {
+        ...(state.config || {}),
+        brandName: $('cfgBrandName').value.trim() || 'My Studio',
+        brandTagline: $('cfgBrandTagline').value.trim() || 'Local-first indie analytics',
+        github: {
+          owner: $('cfgGithubOwner').value.trim().replace(/^@+/, ''),
+          repos: parseCsvList($('cfgGithubRepos').value),
+          prRepos: parseCsvList($('cfgGithubPrRepos').value),
+          crawlerHitsPerAsset: Number($('cfgGithubCrawler').value || 3),
+        },
+        packages: {
+          npm: parseCsvList($('cfgNpm').value),
+          pypi: parseCsvList($('cfgPypi').value),
+          docker: parseCsvList($('cfgDocker').value),
+        },
+        youtube: {
+          ...(state.config?.youtube || {}),
+          channelInput: $('cfgYoutubeInput').value.trim(),
+          channelId: /^UC[a-zA-Z0-9_-]{20,}$/.test($('cfgYoutubeInput').value.trim()) ? $('cfgYoutubeInput').value.trim() : '',
+        },
+        meta: {
+          igUserId: $('cfgIgUserId').value.trim(),
+          igHandle: $('cfgIgHandle').value.trim(),
+          fbPageId: $('cfgFbPageId').value.trim(),
+          fbPageUrl: $('cfgFbPageUrl').value.trim(),
+        },
+        tiktok: {
+          handle: $('cfgTiktokHandle').value.trim(),
+        },
+        x: {
+          handle: $('cfgXHandle').value.trim(),
+        },
+        funnel: {
+          url: $('cfgFunnelUrl').value.trim(),
+          label: $('cfgFunnelLabel').value.trim() || 'Store & Funnel',
+        },
+        ui: {
+          ...(state.config?.ui || {}),
+          onboardingCompleted: true,
+        },
+      };
 
-    const res = await apiJson('/api/config', {
-      method: 'POST',
-      body: JSON.stringify({ config: nextConfig, credentials: credUpdates, exitDemo: true }),
-    });
+      const credUpdates = {};
+      for (const spec of VAULT_SPEC) {
+        const val = $(`vault_${spec.key}`)?.value?.trim();
+        if (val) credUpdates[spec.key] = val;
+      }
 
-    if (res.ok) {
-      state.config = res.config;
-      state.credentials = res.credentials || {};
-      $('settingsModal').classList.add('hidden');
-      showToast('Configuration and encrypted vault saved.');
-      await loadSnapshot(true);
-    } else {
-      showToast(res.error || 'Failed to save configuration.', true);
+      const res = await apiJson('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({ config: nextConfig, credentials: credUpdates, exitDemo: true }),
+      });
+
+      if (res.ok) {
+        state.config = res.config;
+        state.credentials = res.credentials || {};
+        $('settingsModal').classList.add('hidden');
+        showToast('Configuration and encrypted vault saved.');
+        await loadSnapshot(true);
+      } else {
+        showToast(res.error || 'Failed to save configuration.', true);
+      }
+    } finally {
+      settingsSaving = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Save & Refresh Live';
+      }
     }
   });
 

@@ -117,11 +117,14 @@ async function githubGetJson(url, { headers, http, cache, timeoutMs }) {
     reqHeaders['If-None-Match'] = entry.etag;
   }
   const res = await http(url, { headers: reqHeaders, timeoutMs });
+  const rateLimitRemaining = res.headers?.['x-ratelimit-remaining'] !== undefined
+    ? Number(res.headers['x-ratelimit-remaining'])
+    : null;
   if (res.status === 304 && entry && entry.data !== undefined) {
-    return { ok: true, status: 304, json: entry.data, fromCache: true, rateLimited: false };
+    return { ok: true, status: 304, json: entry.data, fromCache: true, rateLimited: false, rateLimitRemaining };
   }
   if ((res.status === 403 || res.status === 429) && entry && entry.data !== undefined) {
-    return { ok: true, status: res.status, json: entry.data, fromCache: true, rateLimited: true };
+    return { ok: true, status: res.status, json: entry.data, fromCache: true, rateLimited: true, rateLimitRemaining: 0 };
   }
   if (res.ok && res.json !== null && res.json !== undefined) {
     cache.urls[url] = {
@@ -129,7 +132,7 @@ async function githubGetJson(url, { headers, http, cache, timeoutMs }) {
       data: res.json,
       cachedAt: Date.now(),
     };
-    return { ok: true, status: res.status, json: res.json, fromCache: false, rateLimited: false };
+    return { ok: true, status: res.status, json: res.json, fromCache: false, rateLimited: false, rateLimitRemaining };
   }
   return {
     ok: false,
@@ -137,6 +140,7 @@ async function githubGetJson(url, { headers, http, cache, timeoutMs }) {
     json: res.json,
     fromCache: false,
     rateLimited: res.status === 403 || res.status === 429,
+    rateLimitRemaining,
   };
 }
 
@@ -239,6 +243,14 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
 
   let rateLimited = false;
   let fromCacheAny = false;
+  let minRateLimitRemaining = null;
+  const trackRate = (res) => {
+    if (Number.isFinite(res?.rateLimitRemaining)) {
+      minRateLimitRemaining = minRateLimitRemaining === null
+        ? res.rateLimitRemaining
+        : Math.min(minRateLimitRemaining, res.rateLimitRemaining);
+    }
+  };
 
   const prRepos = Array.isArray(config?.github?.prRepos) ? config.github.prRepos : [];
 
@@ -257,6 +269,8 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
 
   if (userRes.rateLimited || reposListRes.rateLimited) rateLimited = true;
   if (userRes.fromCache || reposListRes.fromCache) fromCacheAny = true;
+  trackRate(userRes);
+  trackRate(reposListRes);
 
   if (!userRes.ok && !reposListRes.ok && cache.snapshot && cache.snapshot.owner?.toLowerCase() === owner.toLowerCase()) {
     return {
@@ -303,6 +317,7 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
         );
         if (res.rateLimited) rateLimited = true;
         if (res.fromCache) fromCacheAny = true;
+        trackRate(res);
         if (!res.ok || !Array.isArray(res.json)) {
           return {
             ok: false,
@@ -467,6 +482,7 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     url: `https://github.com/${owner}`,
     fromCache: fromCacheAny,
     rateLimited,
+    rateLimitRemaining: minRateLimitRemaining,
     error: !userRes.ok && !repoResults.some((r) => r.ok) ? (userRes.json?.message || 'GitHub API unavailable') : '',
     stats,
     repos: applyRepoDeltas(repoResults, prevState),

@@ -211,9 +211,27 @@ export function createPulseServer({
         }
         const snap = await cache.getSnapshot({ force: false });
         const state = saveState(snap, store.statePath);
+        const settledSnapshot = {
+          ...snap,
+          hasBaseline: true,
+          baselineSavedAt: state?.savedAt || new Date().toISOString(),
+          hasNewActivity: false,
+          deltas: {
+            views: 0,
+            likes: 0,
+            comments: 0,
+            followers: 0,
+            githubDownloads: 0,
+            githubInstallerDownloads: 0,
+            githubHumanInstalls: 0,
+            githubStars: 0,
+            revenueOrders: 0,
+            revenueCents: 0,
+          },
+          comments: (snap.comments || []).map((c) => ({ ...c, isNew: false })),
+        };
         cache.invalidate();
-        const refreshed = await cache.getSnapshot({ force: true });
-        return sendJson(res, { ok: true, savedAt: state?.savedAt || null, snapshot: refreshed });
+        return sendJson(res, { ok: true, savedAt: state?.savedAt || null, snapshot: settledSnapshot });
       }
 
       if (method === 'POST' && url.pathname === '/api/reply') {

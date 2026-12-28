@@ -29,19 +29,27 @@ foreach ($f in $rootFiles) {
   Copy-Item -Path (Join-Path $RepoRoot $f) -Destination (Join-Path $StageDir $f) -Force
 }
 
-# Create crisp double-click Windows launchers
+# Create resilient CLI launcher (.cmd) that finds Node.js on PATH or standard Windows install folders
 $launchLive = @"
 @echo off
 setlocal
 set "APP_DIR=%~dp0"
-where node >nul 2>&1
-if errorlevel 1 (
+set "NODE_EXE="
+for /f "delims=" %%I in ('where node 2^>nul') do (
+  set "NODE_EXE=%%I"
+  goto :run_node
+)
+if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_EXE if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "NODE_EXE=%LOCALAPPDATA%\Programs\nodejs\node.exe"
+if not defined NODE_EXE if exist "%ProgramFiles(x86)%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles(x86)%\nodejs\node.exe"
+:run_node
+if not defined NODE_EXE (
   echo BooByte Pulse requires Node.js 20.11 or newer.
   echo Download Node.js LTS from https://nodejs.org/ and try again.
   pause
   exit /b 1
 )
-node "%APP_DIR%bin\boobyte-pulse.mjs" %*
+"%NODE_EXE%" "%APP_DIR%bin\boobyte-pulse.mjs" %*
 "@
 
 $launchDemo = @"
@@ -50,8 +58,25 @@ setlocal
 call "%~dp0BooByte-Pulse.cmd" --demo %*
 "@
 
+# Create zero-console-window VBS launcher for Desktop / Start Menu shortcuts
+$launchSilent = @"
+Set sh = CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+appDir = fso.GetParentFolderName(WScript.ScriptFullName)
+extraArgs = ""
+If WScript.Arguments.Count > 0 Then
+  Dim i
+  For i = 0 To WScript.Arguments.Count - 1
+    extraArgs = extraArgs & " " & WScript.Arguments(i)
+  Next
+End If
+cmd = "cmd.exe /c """ & appDir & "\BooByte-Pulse.cmd""" & extraArgs
+sh.Run cmd, 0, False
+"@
+
 Set-Content -Path (Join-Path $StageDir 'BooByte-Pulse.cmd') -Value $launchLive -Encoding Ascii
 Set-Content -Path (Join-Path $StageDir 'BooByte-Pulse-Demo.cmd') -Value $launchDemo -Encoding Ascii
+Set-Content -Path (Join-Path $StageDir 'BooByte-Pulse-Silent.vbs') -Value $launchSilent -Encoding Ascii
 
 # 1. Build Portable ZIP
 $ZipPath = Join-Path $ReleaseDir "boobyte-pulse-$Version-portable.zip"
@@ -70,6 +95,12 @@ foreach ($cand in $IsccCandidates) {
     $IsccPath = $cand
     break
   }
+}
+
+$IconPath = Join-Path $StageDir 'ui\boobyte-pulse.ico'
+$SetupIconLine = ''
+if (Test-Path $IconPath) {
+  $SetupIconLine = "SetupIconFile=$IconPath"
 }
 
 $InstallerPath = Join-Path $ReleaseDir "BooBytePulse-Setup-$Version.exe"
@@ -92,6 +123,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 LicenseFile=$StageDir\LICENSE
+$SetupIconLine
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a Desktop shortcut"; GroupDescription: "Additional shortcuts:"
@@ -100,13 +132,13 @@ Name: "desktopicon"; Description: "Create a Desktop shortcut"; GroupDescription:
 Source: "$StageDir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\BooByte Pulse"; Filename: "{app}\BooByte-Pulse.cmd"; WorkingDir: "{app}"
-Name: "{group}\BooByte Pulse (Demo Mode)"; Filename: "{app}\BooByte-Pulse-Demo.cmd"; WorkingDir: "{app}"
+Name: "{group}\BooByte Pulse"; Filename: "wscript.exe"; Parameters: """{app}\BooByte-Pulse-Silent.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\ui\boobyte-pulse.ico"
+Name: "{group}\BooByte Pulse (Demo Mode)"; Filename: "wscript.exe"; Parameters: """{app}\BooByte-Pulse-Silent.vbs"" --demo"; WorkingDir: "{app}"; IconFilename: "{app}\ui\boobyte-pulse.ico"
 Name: "{group}\Uninstall BooByte Pulse"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\BooByte Pulse"; Filename: "{app}\BooByte-Pulse.cmd"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\BooByte Pulse"; Filename: "wscript.exe"; Parameters: """{app}\BooByte-Pulse-Silent.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\ui\boobyte-pulse.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\BooByte-Pulse.cmd"; Description: "Launch BooByte Pulse now"; Flags: nowait postinstall skipifsilent shellexec
+Filename: "wscript.exe"; Parameters: """{app}\BooByte-Pulse-Silent.vbs"""; Description: "Launch BooByte Pulse now"; Flags: nowait postinstall skipifsilent
 "@
   Set-Content -Path $IssPath -Value $IssContent -Encoding Ascii
   & $IsccPath '/Q' $IssPath

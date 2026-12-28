@@ -2,8 +2,10 @@
 /**
  * BooByte Pulse CLI Entrypoint (`npx boobyte-pulse`)
  * Zero external dependencies. Local loopback only (127.0.0.1).
+ * Handles double-launch single-instance detection and clean port fallback.
  */
 import { execFile } from 'node:child_process';
+import http from 'node:http';
 import process from 'node:process';
 import { createConfigStore } from '../src/config-store.mjs';
 import { PULSE_VERSION, collectSnapshot, saveState } from '../src/pulse-engine.mjs';
@@ -56,6 +58,69 @@ function openBrowser(url) {
   }
 }
 
+function probeExistingPulse(port) {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/api/health',
+        method: 'GET',
+        headers: { Host: `127.0.0.1:${port}` },
+        timeout: 1500,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          try {
+            const json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            resolve(json?.ok === true && json?.service === 'boobyte-pulse');
+          } catch {
+            resolve(false);
+          }
+        });
+      }
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.end();
+  });
+}
+
+async function startServerWithFallback({ basePort, store, demoMode }) {
+  for (let offset = 0; offset <= 10; offset += 1) {
+    const tryPort = basePort + offset;
+    const app = createPulseServer({
+      port: tryPort,
+      store,
+      demoMode,
+      onShutdown: () => process.exit(0),
+    });
+    try {
+      const info = await app.listen();
+      return { alreadyRunning: false, info, app };
+    } catch (err) {
+      if (err?.code === 'EADDRINUSE') {
+        const isExistingPulse = await probeExistingPulse(tryPort);
+        if (isExistingPulse) {
+          return {
+            alreadyRunning: true,
+            info: { host: '127.0.0.1', port: tryPort, url: `http://127.0.0.1:${tryPort}/` },
+            app: null,
+          };
+        }
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`Could not bind any loopback port between ${basePort} and ${basePort + 10}.`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.version) {
@@ -105,14 +170,20 @@ async function main() {
     return;
   }
 
-  const app = createPulseServer({
-    port: args.port,
+  const { alreadyRunning, info } = await startServerWithFallback({
+    basePort: args.port,
     store,
     demoMode: args.demo,
-    onShutdown: () => process.exit(0),
   });
 
-  const info = await app.listen();
+  if (alreadyRunning) {
+    console.log(`BOOBYTE_PULSE_ALREADY_RUNNING ${info.url}`);
+    if (!args.noOpen) {
+      openBrowser(info.url);
+    }
+    return;
+  }
+
   console.log(`BOOBYTE_PULSE_READY ${info.url} (v${PULSE_VERSION}${args.demo ? ' DEMO' : ''})`);
   console.log(`Local data dir: ${store.rootDir}`);
   if (!args.noOpen) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -600,10 +601,62 @@ test('server enforces Host guard, Origin CSRF guard, 413 cap, strict CSP, zero-s
     assert.equal(first.cache.status, 'miss');
     const second = await swr.getSnapshot();
     assert.equal(second.cache.status, 'hit');
+
+    // 9. Double-launch single-instance guard detects running Pulse and exits 0 instead of crashing EADDRINUSE
+    const dupOut = await new Promise((resolve, reject) => {
+      execFile(
+        process.execPath,
+        [path.join(REPO_ROOT, 'bin', 'boobyte-pulse.mjs'), '--port', String(info.port), '--no-open', '--data-dir', dir],
+        { encoding: 'utf8', timeout: 8000 },
+        (err, stdout) => (err ? reject(err) : resolve(stdout))
+      );
+    });
+    assert.match(dupOut, /BOOBYTE_PULSE_ALREADY_RUNNING/);
   } finally {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('POST /api/mark-seen immediately zeroes deltas and clears NEW comment flags', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  const liveSnap = {
+    ...buildDemoSnapshot('1.0.0'),
+    demoMode: false,
+    hasNewActivity: true,
+    deltas: { views: 15, likes: 3, comments: 2, followers: 1, githubDownloads: 4, githubInstallerDownloads: 4, githubHumanInstalls: 4, githubStars: 1, revenueOrders: 0, revenueCents: 0 },
+  };
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    collectFn: async () => liveSnap,
+  });
+  const info = await app.listen();
+  try {
+    const res = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/mark-seen',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.equal(res.json.snapshot.hasNewActivity, false);
+    assert.equal(res.json.snapshot.deltas.views, 0);
+    assert.equal(res.json.snapshot.comments.every((c) => c.isNew === false), true);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI entrypoint uses LF line endings for macOS/Linux npx compatibility', () => {
+  const binBytes = fs.readFileSync(path.join(REPO_ROOT, 'bin', 'boobyte-pulse.mjs'));
+  assert.equal(binBytes.includes(0x0d), false, 'bin/boobyte-pulse.mjs must use LF (no CRLF bytes)');
+  assert.equal(binBytes.toString('utf8').startsWith('#!/usr/bin/env node\n'), true);
 });
 
 test('repository hygiene: zero em/en dashes and zero personal secrets across all source, UI, docs, and scripts', () => {
