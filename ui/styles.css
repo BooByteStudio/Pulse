@@ -194,6 +194,21 @@ textarea {
   border-color: var(--red-border);
 }
 
+.pill-star {
+  color: var(--gold);
+  background: var(--gold-bg);
+  border-color: var(--gold-border);
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.pill-star:hover {
+  border-color: var(--gold);
+  background: rgba(255, 176, 32, 0.22);
+  color: #FFD170;
+  text-decoration: none;
+}
+
 .pill-yt { color: var(--yt); border-color: rgba(255, 77, 94, 0.35); background: rgba(255, 77, 94, 0.1); }
 .pill-ig { color: var(--ig); border-color: rgba(244, 91, 154, 0.35); background: rgba(244, 91, 154, 0.1); }
 .pill-fb { color: var(--fb); border-color: rgba(77, 155, 255, 0.35); background: rgba(77, 155, 255, 0.1); }
@@ -615,6 +630,28 @@ textarea {
   font-size: 10px;
   font-weight: 700;
   cursor: help;
+}
+
+.traffic-callout {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.traffic-referrers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .repo-grid {

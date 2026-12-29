@@ -17,6 +17,7 @@
             <h1 id="brandTitle" class="brand-name">BooByte Pulse</h1>
             <span id="versionPill" class="pill mono">v1.0.0</span>
             <span id="modePill" class="pill pill-green"><span class="live-dot"></span> LIVE</span>
+            <a id="btnStarGithub" class="pill pill-star" href="https://github.com/BooByteStudio/Pulse" target="_blank" rel="noopener noreferrer" title="Star BooByte Pulse on GitHub">Star on GitHub</a>
           </div>
           <div id="brandTagline" class="brand-sub">Local-first release &amp; channel stats (127.0.0.1)</div>
         </div>
@@ -65,13 +66,13 @@
 
       <article class="kpi-card accent-green">
         <div class="kpi-label">
-          <span>Est. Human Installs</span>
+          <span>GitHub Asset Hits</span>
           <span id="kpiInstallsDelta" class="delta-flat">0</span>
         </div>
         <div class="kpi-value-row">
           <div id="kpiInstalls" class="kpi-value">0</div>
         </div>
-        <div id="kpiInstallsSub" class="kpi-sub">Installer assets minus mirror baseline</div>
+        <div id="kpiInstallsSub" class="kpi-sub">Release assets (incl. automated winget VMs/bots)</div>
       </article>
 
       <article class="kpi-card accent-white">
@@ -101,7 +102,7 @@
       <div class="panel-head">
         <div class="panel-title-wrap">
           <h2 class="panel-title">GitHub Releases &amp; Package Registries</h2>
-          <div class="panel-desc">Real human installer estimates, OS breakdown, tracked PRs, plus npm, PyPI, and Docker Hub</div>
+          <div class="panel-desc">GitHub asset hits (incl. automated winget VMs &amp; AV scanners), 14-day unique repo traffic, tracked PRs, plus npm, PyPI, and Docker Hub</div>
         </div>
         <div id="releasesMeta" class="panel-meta"></div>
       </div>
@@ -350,7 +351,7 @@
     <footer class="app-footer">
       <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero telemetry | AGPL-3.0</div>
       <div class="kbd-hint">Keys: [R] Refresh | [F] Flex Card | [G] Growth | [Q] Drafts | [S] Settings | [D] Demo</div>
-      <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a></div>
+      <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a> | <a id="footerStarGithub" href="https://github.com/BooByteStudio/Pulse" target="_blank" rel="noopener noreferrer">Star on GitHub</a></div>
     </footer>
   </div>
 
@@ -360,7 +361,7 @@
       <div class="modal-head">
         <div>
           <h2 id="onboardingTitle" class="modal-title">Welcome to BooByte Pulse</h2>
-          <div class="modal-sub">Get live GitHub Release installs, npm/PyPI downloads, and YouTube stats in 10 seconds with zero API keys.</div>
+          <div class="modal-sub">Get live GitHub Release asset hits, npm/PyPI downloads, and YouTube stats in 10 seconds with zero API keys.</div>
         </div>
         <button id="btnCloseOnboarding" type="button" class="btn btn-sm">Close</button>
       </div>
@@ -453,7 +454,7 @@
             <label>Include Metrics</label>
             <div class="check-grid">
               <label class="toggle-label"><input id="chkFlexViews" type="checkbox" checked> Views &amp; Reach</label>
-              <label class="toggle-label"><input id="chkFlexInstalls" type="checkbox" checked> Human Installs</label>
+              <label class="toggle-label"><input id="chkFlexInstalls" type="checkbox" checked> GitHub Asset Hits</label>
               <label class="toggle-label"><input id="chkFlexStars" type="checkbox" checked> GitHub Stars</label>
               <label class="toggle-label"><input id="chkFlexPackages" type="checkbox" checked> Package DLs</label>
               <label class="toggle-label"><input id="chkFlexShowdown" type="checkbox" checked> Showdown / Releases</label>
@@ -602,7 +603,7 @@
         <details class="field full setup-guide">
           <summary>How to get optional API keys (GitHub 5,000/hr, YouTube comments, Instagram/Facebook Reels, TikTok, X)</summary>
           <ul class="setup-guide-list">
-            <li><strong>GitHub Token (30s):</strong> Create a read-only Personal Access Token (no repo write scopes needed) at <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">github.com/settings/tokens</a> to raise GitHub's rate limit from 60/hr to 5,000/hr.</li>
+            <li><strong>GitHub Token (30s):</strong> Create a Personal Access Token at <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">github.com/settings/tokens</a> to raise GitHub's rate limit from 60/hr to 5,000/hr. Adding push/traffic read permission (fine-grained Administration: Read or classic repo scope) also unlocks 14-day unique repo visitors, clones, and top referrers.</li>
             <li><strong>YouTube Data API v3 Key (60s):</strong> Enable <code>YouTube Data API v3</code> in <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud Console</a> and create an API Key to unlock subscriber counts and the YouTube comment inbox.</li>
             <li><strong>Instagram &amp; Facebook Reels (2m):</strong> Open <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener noreferrer">Meta Graph API Explorer</a>, generate a Page Access Token with <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>instagram_basic</code>, <code>instagram_manage_comments</code>, and <code>instagram_manage_insights</code>, and paste it below. Page ID and IG Business ID are auto-detected.</li>
             <li><strong>TikTok Display API v2:</strong> Create an app at <a href="https://developers.tiktok.com/" target="_blank" rel="noopener noreferrer">developers.tiktok.com</a> with scopes <code>user.info.basic</code>, <code>user.info.stats</code>, and <code>video.list</code>, then paste Client Key, Client Secret, and Refresh Token.</li>

@@ -11,7 +11,7 @@ const PLATFORM_META = {
 };
 
 const VAULT_SPEC = [
-  { key: 'GITHUB_TOKEN', label: 'GitHub Personal Access Token (optional, raises limit to 5,000/hr)' },
+  { key: 'GITHUB_TOKEN', label: 'GitHub Personal Access Token (optional, 5,000/hr + 14d Repo Traffic w/ push scope)' },
   { key: 'YOUTUBE_DATA_API_KEY', label: 'YouTube Data API v3 Key (optional, unlocks subs & comments)' },
   { key: 'GOOGLE_OAUTH_CLIENT_ID', label: 'Google OAuth Client ID (optional, local PKCE for YouTube & Gmail Read-Only)' },
   { key: 'GOOGLE_OAUTH_CLIENT_SECRET', label: 'Google OAuth Client Secret (optional, for local Google PKCE)' },
@@ -259,14 +259,21 @@ function renderKpis(snap) {
   $('kpiLikesDelta').className = ld.cls;
   $('kpiLikesSub').textContent = `${fmtInt(t.likes)} social likes | ${fmtInt(t.githubStars)} GitHub stars`;
 
-  $('kpiInstalls').textContent = fmtInt(t.githubHumanInstalls);
-  const idelta = fmtDelta(d.githubHumanInstalls);
+  $('kpiInstalls').textContent = fmtInt(t.githubDownloads);
+  const idelta = fmtDelta(d.githubDownloads);
   $('kpiInstallsDelta').textContent = idelta.text;
   $('kpiInstallsDelta').className = idelta.cls;
   const pkgMonthly = Number(t.packageMonthlyDownloads || 0);
-  $('kpiInstallsSub').textContent = pkgMonthly > 0
-    ? `${fmtInt(t.githubDownloads)} raw GH | ${fmtCompact(pkgMonthly)}/mo npm+PyPI`
-    : `${fmtInt(t.githubInstallerDownloads)} installers | ${fmtInt(t.githubDownloads)} raw GH`;
+  const uniqueVis = Number(t.githubUniqueVisitors14d || 0);
+  if (t.githubTrafficAvailable) {
+    $('kpiInstallsSub').textContent = pkgMonthly > 0
+      ? `${fmtInt(uniqueVis)} unique GH visitors (14d) | ${fmtCompact(pkgMonthly)}/mo npm+PyPI`
+      : `${fmtInt(uniqueVis)} unique GH visitors (14d) | ${fmtInt(t.githubInstallerDownloads)} installer hits`;
+  } else {
+    $('kpiInstallsSub').textContent = pkgMonthly > 0
+      ? `Incl. winget VMs/bots | ${fmtCompact(pkgMonthly)}/mo npm+PyPI`
+      : `${fmtInt(t.githubInstallerDownloads)} installer hits (incl. automated VMs/bots)`;
+  }
 
   $('kpiFollowers').textContent = fmtInt(t.followers);
   const newComments = (snap.comments || []).filter((c) => c.isNew).length;
@@ -415,7 +422,20 @@ function renderReleasesAndPackages(snap) {
     } else {
       const s = gh.stats || {};
       const hd = gh.historyDeltas || {};
-      const formulaTip = `GitHub REST API exposes raw per-asset download counts only. Est. Human Installs excludes checksums/manifests/blockmaps and subtracts a configurable baseline offset (${s.crawlerHitsPerAsset ?? 3} per installer asset, adjustable 0 to 20 in Settings).`;
+      const tr = gh.traffic || { available: false, trafficUnavailable: true, reason: 'token_required', topReferrers: [] };
+      const assetHitsNote = gh.assetHitsNote || 'Public GitHub Release asset counts include automated winget validation VMs, AV scanners, and mirror bots (not verified human installs).';
+      const formulaTip = `${assetHitsNote} Filtered asset hits exclude checksums/manifests and subtract a configurable offset (${s.crawlerHitsPerAsset ?? 3} per installer asset, adjustable 0 to 20 in Settings).`;
+
+      const trafficMetricVal = tr.available
+        ? fmtInt(tr.uniqueVisitors14d)
+        : tr.reason === 'push_scope_required'
+          ? 'Scope Needed'
+          : 'Token Needed';
+      const trafficMetricSub = tr.available
+        ? `${fmtInt(tr.views14d)} views | ${fmtInt(tr.uniqueCloners14d)} unique cloners`
+        : tr.reason === 'push_scope_required'
+          ? 'Token needs push/traffic read scope'
+          : 'Add GITHUB_TOKEN in Vault for 14d traffic';
 
       const strip = el(
         'div',
@@ -426,30 +446,30 @@ function renderReleasesAndPackages(snap) {
           el(
             'div',
             { class: 'mini-metric-label' },
-            'Est. Human Installs',
+            'GitHub Asset Hits',
             el('span', { class: 'help-badge', title: formulaTip, text: '?' })
           ),
-          el('div', { class: 'mini-metric-val', text: fmtInt(s.estHumanInstalls) }),
-          el('div', { class: 'mini-metric-sub', text: `Offset: -${s.crawlerHitsPerAsset ?? 3} per installer asset` })
+          el('div', { class: 'mini-metric-val', text: fmtInt(s.totalDownloads) }),
+          el('div', { class: 'mini-metric-sub', text: `${fmtInt(s.estHumanInstalls)} filtered (-${s.crawlerHitsPerAsset ?? 3}/asset) | ${fmtInt(s.totalReleases)} releases` })
         ),
         el(
           'div',
           { class: 'mini-metric' },
-          el('div', { class: 'mini-metric-label', text: 'Installer Downloads' }),
+          el('div', { class: 'mini-metric-label', text: 'Installer Asset Hits' }),
           el('div', { class: 'mini-metric-val', text: fmtInt(s.installerDownloads) }),
           el('div', {
             class: 'mini-metric-sub',
             text: hd.delta7dInstaller !== null && hd.delta7dInstaller !== undefined
-              ? `24h: +${fmtInt(hd.delta24hInstaller)} | 7d: +${fmtInt(hd.delta7dInstaller)}`
-              : `Latest release: ${fmtInt(s.latestDownloads)} raw`,
+              ? `24h: +${fmtInt(hd.delta24hInstaller)} | 7d: +${fmtInt(hd.delta7dInstaller)} (incl. bots/VMs)`
+              : `Latest release: ${fmtInt(s.latestDownloads)} raw hits`,
           })
         ),
         el(
           'div',
           { class: 'mini-metric' },
-          el('div', { class: 'mini-metric-label', text: 'Raw Release Hits' }),
-          el('div', { class: 'mini-metric-val', text: fmtInt(s.totalDownloads) }),
-          el('div', { class: 'mini-metric-sub', text: `${fmtInt(s.totalReleases)} releases across ${fmtInt(s.activeRepos)} repos` })
+          el('div', { class: 'mini-metric-label', text: '14d Unique GH Visitors' }),
+          el('div', { class: 'mini-metric-val', text: trafficMetricVal }),
+          el('div', { class: 'mini-metric-sub', text: trafficMetricSub })
         ),
         el(
           'div',
@@ -460,6 +480,39 @@ function renderReleasesAndPackages(snap) {
         )
       );
       body.appendChild(strip);
+
+      const refWrap = el('div', { class: 'traffic-referrers' });
+      if (tr.available && Array.isArray(tr.topReferrers) && tr.topReferrers.length > 0) {
+        refWrap.appendChild(el('span', { class: 'field-hint', text: '14d Referrers:' }));
+        for (const ref of tr.topReferrers.slice(0, 5)) {
+          refWrap.appendChild(
+            el('span', {
+              class: 'pill pill-cyan mono',
+              title: `${ref.referrer}: ${fmtInt(ref.uniques)} unique visitors (${fmtInt(ref.count)} views)`,
+              text: `${ref.referrer} (${fmtInt(ref.uniques)})`,
+            })
+          );
+        }
+      } else if (tr.available) {
+        refWrap.appendChild(el('span', { class: 'pill pill-green', text: '14d Repo Traffic Active' }));
+      } else {
+        refWrap.appendChild(
+          el('span', {
+            class: 'pill',
+            text: tr.reason === 'push_scope_required'
+              ? 'Repo Traffic API: push/traffic scope required'
+              : 'Repo Traffic API: optional GITHUB_TOKEN unlocks 14d unique visitors',
+          })
+        );
+      }
+      body.appendChild(
+        el(
+          'div',
+          { class: 'traffic-callout' },
+          el('span', { text: assetHitsNote }),
+          refWrap
+        )
+      );
 
       if (gh.repos && gh.repos.length > 0) {
         const grid = el('div', { class: 'repo-grid' });
@@ -480,13 +533,17 @@ function renderReleasesAndPackages(snap) {
           const hasReleases = Number(repo.releasesCount || 0) > 0;
           const tagText = hasReleases ? (repo.latestTag || 'Release') : (repo.language || 'Source');
           const tagCls = hasReleases ? 'pill pill-cyan mono' : 'pill mono';
+          const repoTrafficSpan = repo.traffic?.available
+            ? el('span', { title: `14d: ${fmtInt(repo.traffic.views14d)} views, ${fmtInt(repo.traffic.uniqueCloners14d)} unique cloners` }, '14d Visitors: ', el('strong', { text: fmtInt(repo.traffic.uniqueVisitors14d) }))
+            : null;
           const statsRow = hasReleases
             ? el(
                 'div',
                 { class: 'repo-stats' },
-                el('span', {}, 'Human: ', el('strong', { text: fmtInt(repo.estHumanInstalls) })),
+                el('span', {}, 'Asset Hits: ', el('strong', { text: fmtInt(repo.totalDownloads) })),
                 el('span', {}, 'Installers: ', el('strong', { text: fmtInt(repo.installerDownloads) })),
-                el('span', {}, 'Raw: ', el('strong', { text: fmtInt(repo.totalDownloads) })),
+                el('span', {}, 'Filtered: ', el('strong', { text: fmtInt(repo.estHumanInstalls) })),
+                repoTrafficSpan,
                 el('span', {}, 'Stars: ', el('strong', { text: fmtInt(repo.stars) }))
               )
             : el(
@@ -494,6 +551,7 @@ function renderReleasesAndPackages(snap) {
                 { class: 'repo-stats' },
                 el('span', {}, 'Stars: ', el('strong', { text: fmtInt(repo.stars) })),
                 el('span', {}, 'Forks: ', el('strong', { text: fmtInt(repo.forks) })),
+                repoTrafficSpan,
                 el('span', {}, 'Open issues: ', el('strong', { text: fmtInt(repo.openIssues) })),
                 el('span', { class: 'field-hint', text: 'No binary releases' })
               );
@@ -530,7 +588,7 @@ function renderReleasesAndPackages(snap) {
                     'span',
                     { class: 'mono' },
                     a.isInstaller
-                      ? `${fmtInt(a.estHumanInstalls)} human (${fmtInt(a.downloadCount)} raw)`
+                      ? `${fmtInt(a.downloadCount)} hits (${fmtInt(a.estHumanInstalls)} filtered)`
                       : `${fmtInt(a.downloadCount)} checksum`
                   )
                 )
@@ -1602,7 +1660,6 @@ function renderFlexCanvas() {
   // Assemble chosen stat tiles
   const t = snap.totals || {};
   const d = snap.deltas || {};
-  const crawlerOffset = snap.platforms?.github?.stats?.crawlerHitsPerAsset ?? 3;
   const tiles = [];
   if (state.flex.showViews) {
     tiles.push({
@@ -1613,10 +1670,13 @@ function renderFlexCanvas() {
     });
   }
   if (state.flex.showInstalls) {
+    const hasUniqueTraffic = Boolean(t.githubTrafficAvailable && Number(t.githubUniqueVisitors14d || 0) > 0);
     tiles.push({
-      label: 'EST. HUMAN INSTALLS',
-      value: fmtInt(t.githubHumanInstalls),
-      sub: `${fmtInt(t.githubDownloads)} raw GH | installers only (-${crawlerOffset}/asset)`,
+      label: 'GITHUB ASSET HITS',
+      value: fmtInt(t.githubDownloads),
+      sub: hasUniqueTraffic
+        ? `${fmtInt(t.githubUniqueVisitors14d)} unique GH visitors (14d) | incl. bots/VMs`
+        : `${fmtInt(t.githubInstallerDownloads)} installer hits | incl. winget VMs & bots`,
       accent: '#22E58A',
     });
   }
@@ -1833,7 +1893,7 @@ function renderFlexCanvas() {
 
     ctx.fillStyle = theme.primary;
     ctx.font = '700 14px "Segoe UI", -apple-system, sans-serif';
-    ctx.fillText('TOP GITHUB RELEASES (INSTALLERS ONLY)', pad + 20, afterGridY + 28);
+    ctx.fillText('TOP GITHUB RELEASES (ASSET HITS)', pad + 20, afterGridY + 28);
 
     const ghOwner = snap.platforms?.github?.owner || '';
     if (ghOwner) {
@@ -1851,16 +1911,16 @@ function renderFlexCanvas() {
 
     if (isSquare && boxH >= 200) {
       let rowY = afterGridY + 76;
-      const maxInst = Math.max(1, topRepos[0]?.estHumanInstalls || topRepos[0]?.totalDownloads || 1);
+      const maxHits = Math.max(1, topRepos[0]?.totalDownloads || topRepos[0]?.installerDownloads || 1);
       for (const r of topRepos.slice(0, 4)) {
-        const val = r.estHumanInstalls || r.totalDownloads;
+        const val = r.totalDownloads || r.installerDownloads || 0;
         ctx.fillStyle = '#F2F6FC';
         ctx.font = '700 17px "Segoe UI", -apple-system, sans-serif';
         ctx.fillText(fitText(ctx, `${r.repo} (${r.latestTag})`, 260), pad + 20, rowY);
 
         const barX = pad + 290;
         const barMaxW = W - pad * 2 - 445;
-        const barW = Math.max(12, Math.round((val / maxInst) * barMaxW));
+        const barW = Math.max(12, Math.round((val / maxHits) * barMaxW));
         ctx.fillStyle = '#121B29';
         drawRoundedRect(ctx, barX, rowY - 14, barMaxW, 18, 6);
         ctx.fill();
@@ -1871,7 +1931,7 @@ function renderFlexCanvas() {
         ctx.fillStyle = '#FFFFFF';
         ctx.font = '600 16px Consolas, monospace';
         ctx.textAlign = 'right';
-        ctx.fillText(`${fmtInt(val)} human`, W - pad - 20, rowY);
+        ctx.fillText(`${fmtInt(val)} hits`, W - pad - 20, rowY);
         ctx.textAlign = 'left';
         rowY += 38;
       }
@@ -1896,7 +1956,7 @@ function renderFlexCanvas() {
 
         ctx.fillStyle = '#22E58A';
         ctx.font = '700 15px Consolas, monospace';
-        const statTxt = `${fmtCompact(r.estHumanInstalls)} inst | ${r.latestTag}`;
+        const statTxt = `${fmtCompact(r.totalDownloads)} hits | ${r.latestTag}`;
         ctx.fillText(fitText(ctx, statTxt, chipW - 22), cx + 11, chipY + 50);
       });
     }

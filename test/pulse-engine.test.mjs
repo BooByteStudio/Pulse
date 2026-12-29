@@ -985,7 +985,16 @@ test('Milestone Flex Card presets and share/badge snippets generate live boobyte
   assert.equal(ghPatch.accent, 'green');
   assert.equal(ghPatch.showInstalls, true);
   assert.equal(ghPatch.showRevenue, false);
-  assert.match(ghPatch.headline, /Human Installs on GitHub/);
+  assert.match(ghPatch.headline, /GitHub Stars Milestone/);
+  assert.equal(/Human Installs/i.test(ghPatch.headline), false);
+
+  const ghTrafficOnlyDemo = structuredClone(demo);
+  ghTrafficOnlyDemo.totals.githubStars = 0;
+  assert.match(buildPresetPatch('github', ghTrafficOnlyDemo).headline, /Unique GitHub Visitors \(14d\)/);
+
+  const ghHitsOnlyDemo = structuredClone(ghTrafficOnlyDemo);
+  ghHitsOnlyDemo.totals.githubTrafficAvailable = false;
+  assert.match(buildPresetPatch('github', ghHitsOnlyDemo).headline, /GitHub Asset Hits/);
 
   const npmPatch = buildPresetPatch('npm', demo);
   assert.equal(npmPatch.accent, 'cyan');
@@ -997,6 +1006,9 @@ test('Milestone Flex Card presets and share/badge snippets generate live boobyte
   assert.match(vhPatch.subtitle, /vibehub\.boobyte\.com/);
 
   const socialSnippet = buildMilestoneSnippet(demo, { ...vhPatch, showRevenue: false }, 'social');
+  assert.match(socialSnippet, /GitHub asset hits/);
+  assert.match(socialSnippet, /unique GH visitors \(14d\)/);
+  assert.equal(/Human Installs/i.test(socialSnippet), false);
   assert.match(socialSnippet, /https:\/\/boobyte\.com\/pulse/);
   assert.match(socialSnippet, /https:\/\/vibehub\.boobyte\.com/);
   assert.equal(socialSnippet.includes('$'), false);
@@ -2062,6 +2074,131 @@ test('ui/boobyte-pulse.ico contains all 7 standard Windows scaling sizes and loa
     });
     assert.match(gdiOut, /GDI_OK_7_SIZES/);
   }
+});
+
+test('fetchGitHub queries 14-day Repo Traffic API when token has access and degrades cleanly with trafficUnavailable when unauthenticated or 403', async () => {
+  const baseRepos = [
+    { name: 'Pulse', fork: false, archived: false, stargazers_count: 12, forks_count: 2, watchers_count: 5, open_issues_count: 1, pushed_at: '2026-12-29T00:00:00Z' },
+    { name: 'JOAT', fork: false, archived: false, stargazers_count: 4, forks_count: 0, watchers_count: 2, open_issues_count: 0, pushed_at: '2026-12-28T00:00:00Z' },
+  ];
+  const makeBaseMock = (trafficHandler) => async (url) => {
+    if (url.endsWith('/users/testorg')) {
+      return { ok: true, status: 200, headers: {}, json: { followers: 10 } };
+    }
+    if (url.includes('/users/testorg/repos')) {
+      return { ok: true, status: 200, headers: {}, json: baseRepos };
+    }
+    if (url.includes('/releases?')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: {},
+        json: [{ tag_name: 'v1.0.0', draft: false, html_url: 'https://github.com/testorg/Pulse/releases/v1.0.0', published_at: '2026-12-28T00:00:00Z', assets: [{ name: 'setup.exe', download_count: 50 }] }],
+      };
+    }
+    if (url.includes('/traffic/')) {
+      return trafficHandler(url);
+    }
+    return { ok: false, status: 404, headers: {}, json: null };
+  };
+
+  // 1. Unauthenticated: zero traffic calls, clean fallback
+  let unauthTrafficCalls = 0;
+  const unauthRes = await fetchGitHub(
+    { github: { owner: 'testorg', repos: [], prRepos: [], crawlerHitsPerAsset: 3 } },
+    {},
+    { http: makeBaseMock(() => { unauthTrafficCalls += 1; return { ok: false, status: 401, headers: {}, json: {} }; }) }
+  );
+  assert.equal(unauthRes.ok, true);
+  assert.equal(unauthTrafficCalls, 0);
+  assert.equal(unauthRes.traffic.available, false);
+  assert.equal(unauthRes.traffic.trafficUnavailable, true);
+  assert.equal(unauthRes.traffic.reason, 'token_required');
+  assert.match(unauthRes.assetHitsNote, /winget/i);
+
+  // 2. Authenticated without push/traffic scope (403): short-circuits after first repo, zero fatal error
+  let forbiddenTrafficCalls = 0;
+  const forbiddenRes = await fetchGitHub(
+    { github: { owner: 'testorg', repos: [], prRepos: [], crawlerHitsPerAsset: 3 } },
+    { GITHUB_TOKEN: 'test_readonly_pat' },
+    { http: makeBaseMock(() => { forbiddenTrafficCalls += 1; return { ok: false, status: 403, headers: {}, json: { message: 'Must have push access to view repository traffic.' } }; }) }
+  );
+  assert.equal(forbiddenRes.ok, true);
+  assert.equal(forbiddenTrafficCalls, 1);
+  assert.equal(forbiddenRes.traffic.available, false);
+  assert.equal(forbiddenRes.traffic.trafficUnavailable, true);
+  assert.equal(forbiddenRes.traffic.reason, 'push_scope_required');
+
+  // 3. Authenticated with push/traffic access: aggregates views, uniques, clones, and merges top referrers
+  const okRes = await fetchGitHub(
+    { github: { owner: 'testorg', repos: [], prRepos: [], crawlerHitsPerAsset: 3 } },
+    { GITHUB_TOKEN: 'test_push_pat' },
+    {
+      http: makeBaseMock((url) => {
+        if (url.includes('/Pulse/traffic/views')) return { ok: true, status: 200, headers: {}, json: { count: 420, uniques: 180 } };
+        if (url.includes('/Pulse/traffic/clones')) return { ok: true, status: 200, headers: {}, json: { count: 35, uniques: 21 } };
+        if (url.includes('/Pulse/traffic/popular/referrers')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: {},
+            json: [
+              { referrer: 'news.ycombinator.com', count: 200, uniques: 110 },
+              { referrer: 'github.com', count: 90, uniques: 45 },
+            ],
+          };
+        }
+        if (url.includes('/JOAT/traffic/views')) return { ok: true, status: 200, headers: {}, json: { count: 80, uniques: 40 } };
+        if (url.includes('/JOAT/traffic/clones')) return { ok: true, status: 200, headers: {}, json: { count: 10, uniques: 6 } };
+        if (url.includes('/JOAT/traffic/popular/referrers')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: {},
+            json: [
+              { referrer: 'news.ycombinator.com', count: 30, uniques: 15 },
+              { referrer: 'youtube.com', count: 25, uniques: 20 },
+            ],
+          };
+        }
+        return { ok: false, status: 404, headers: {}, json: null };
+      }),
+    }
+  );
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.traffic.available, true);
+  assert.equal(okRes.traffic.trafficUnavailable, false);
+  assert.equal(okRes.traffic.views14d, 500);
+  assert.equal(okRes.traffic.uniqueVisitors14d, 220);
+  assert.equal(okRes.traffic.clones14d, 45);
+  assert.equal(okRes.traffic.uniqueCloners14d, 27);
+  assert.equal(okRes.stats.trafficUniqueVisitors14d, 220);
+  assert.equal(okRes.traffic.topReferrers[0].referrer, 'news.ycombinator.com');
+  assert.equal(okRes.traffic.topReferrers[0].uniques, 125);
+  assert.equal(okRes.repos.find((r) => r.repo === 'Pulse').traffic.uniqueVisitors14d, 180);
+});
+
+test('Honest GitHub Asset Hits labels and subtle Star on GitHub CTA (UI header/footer + CLI banner, strict CSP)', () => {
+  const indexHtml = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+  const presetsJs = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'milestone-presets.js'), 'utf8');
+  const cliJs = fs.readFileSync(path.join(REPO_ROOT, 'bin', 'boobyte-pulse.mjs'), 'utf8');
+
+  // Subtle pure-OLED Star on GitHub links in header, footer, and CLI startup banner
+  assert.equal(indexHtml.includes('id="btnStarGithub"'), true);
+  assert.equal(indexHtml.includes('id="footerStarGithub"'), true);
+  assert.equal(indexHtml.includes('href="https://github.com/BooByteStudio/Pulse"'), true);
+  assert.equal(cliJs.includes('Star on GitHub: https://github.com/BooByteStudio/Pulse'), true);
+
+  // Zero misleading "Human Installs" vanity claims anywhere in user-facing UI or share presets
+  assert.equal(/Human Installs/i.test(indexHtml), false, 'ui/index.html must not claim bot release hits as Human Installs');
+  assert.equal(/Est\.\s*Human Installs|Human Installs on GitHub|'Human:\s*'/i.test(appJs), false, 'ui/app.js must not claim bot release hits as Human Installs');
+  assert.equal(appJs.includes('not verified human installs'), true, 'ui/app.js must disclose that release asset counts are not verified human installs');
+  assert.equal(indexHtml.includes('GitHub Asset Hits'), true, 'ui/index.html must use honest GitHub Asset Hits label');
+  assert.equal(/Human Installs/i.test(presetsJs), false, 'ui/milestone-presets.js must not claim bot release hits as Human Installs');
+
+  // Strict CSP hygiene in ui/index.html (zero inline style or event handlers)
+  assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(indexHtml), false, 'ui/index.html must keep strict CSP without inline styles or handlers');
 });
 
 test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, zero buzzword copy', () => {

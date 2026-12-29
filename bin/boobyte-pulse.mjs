@@ -189,6 +189,7 @@ async function main() {
 
   console.log(`BOOBYTE_PULSE_READY ${info.url} (v${PULSE_VERSION}${args.demo ? ' DEMO' : ''})`);
   console.log(`Local data dir: ${store.rootDir}`);
+  console.log('Open source (AGPL-3.0) - Star on GitHub: https://github.com/BooByteStudio/Pulse');
   if (!args.noOpen) {
     openBrowser(info.url);
   }

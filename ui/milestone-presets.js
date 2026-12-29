@@ -52,14 +52,17 @@ export function buildPresetPatch(presetId, snap) {
   const ghOwner = String(snap?.platforms?.github?.owner || '').trim();
 
   if (id === 'github') {
-    const humanInstalls = Number(t.githubHumanInstalls || 0);
+    const assetHits = Number(t.githubDownloads || 0);
     const stars = Number(t.githubStars || 0);
+    const uniqueVisitors14d = Number(t.githubUniqueVisitors14d || 0);
     const releases = Number(ghStats.totalReleases || 0);
     let headline = 'GitHub Release Milestone';
-    if (humanInstalls > 0) {
-      headline = `${fmtInt(humanInstalls)} Human Installs on GitHub`;
-    } else if (stars > 0) {
+    if (stars > 0) {
       headline = `${fmtInt(stars)} GitHub Stars Milestone`;
+    } else if (t.githubTrafficAvailable && uniqueVisitors14d > 0) {
+      headline = `${fmtInt(uniqueVisitors14d)} Unique GitHub Visitors (14d)`;
+    } else if (assetHits > 0) {
+      headline = `${fmtInt(assetHits)} GitHub Asset Hits`;
     } else if (releases > 0) {
       headline = `${fmtInt(releases)} Releases Shipped on GitHub`;
     }
@@ -164,8 +167,11 @@ export function buildMilestoneSnippet(snap, flexState = {}, mode = 'social') {
   }
 
   const metrics = [];
-  if (flexState.showInstalls && Number(t.githubHumanInstalls || 0) > 0) {
-    metrics.push(`${fmtInt(t.githubHumanInstalls)} Est. Human Installs`);
+  if (flexState.showInstalls && Number(t.githubDownloads || 0) > 0) {
+    metrics.push(`${fmtInt(t.githubDownloads)} GitHub asset hits`);
+  }
+  if (t.githubTrafficAvailable && Number(t.githubUniqueVisitors14d || 0) > 0) {
+    metrics.push(`${fmtInt(t.githubUniqueVisitors14d)} unique GH visitors (14d)`);
   }
   if (flexState.showStars && Number(t.githubStars || 0) > 0) {
     metrics.push(`${fmtInt(t.githubStars)} GitHub stars`);

@@ -150,7 +150,27 @@ export function buildDemoSnapshot(version = '1.0.0') {
       activeRepos: 3,
       totalPublicRepos: 5,
       crawlerHitsPerAsset: 3,
+      trafficAvailable: true,
+      trafficViews14d: 4820,
+      trafficUniqueVisitors14d: 1490,
+      trafficClones14d: 312,
+      trafficUniqueCloners14d: 184,
     },
+    traffic: {
+      available: true,
+      trafficUnavailable: false,
+      reason: '',
+      views14d: 4820,
+      uniqueVisitors14d: 1490,
+      clones14d: 312,
+      uniqueCloners14d: 184,
+      topReferrers: [
+        { referrer: 'news.ycombinator.com', count: 1620, uniques: 710 },
+        { referrer: 'github.com', count: 1180, uniques: 490 },
+        { referrer: 'youtube.com', count: 640, uniques: 290 },
+      ],
+    },
+    assetHitsNote: 'Public GitHub Release asset counts include automated winget validation VMs, AV scanners, and mirror bots (not verified human installs).',
     historyDeltas: { delta24hRaw: 412, delta24hInstaller: 378, delta7dRaw: 2940, delta7dInstaller: 2610 },
     repos: [
       {
@@ -175,6 +195,7 @@ export function buildDemoSnapshot(version = '1.0.0') {
         deltaRaw: 245,
         deltaInstaller: 228,
         deltaHuman: 220,
+        traffic: { available: true, views14d: 2680, uniqueVisitors14d: 840, clones14d: 174, uniqueCloners14d: 102 },
         assetBreakdown: { exe: 3820, msi: 0, msix: 640, apk: 1420, aab: 0, mac: 980, linux: 520, archive: 0, other: 0, checksum: 1040 },
         latestAssets: [
           { name: 'sqlite-diff-setup-2.4.0.exe', kind: 'exe', isInstaller: true, downloadCount: 1180, estHumanInstalls: 1177 },
@@ -205,6 +226,7 @@ export function buildDemoSnapshot(version = '1.0.0') {
         deltaRaw: 118,
         deltaInstaller: 109,
         deltaHuman: 104,
+        traffic: { available: true, views14d: 1460, uniqueVisitors14d: 440, clones14d: 96, uniqueCloners14d: 58 },
         assetBreakdown: { exe: 2140, msi: 0, msix: 0, apk: 680, aab: 0, mac: 480, linux: 420, archive: 0, other: 0, checksum: 490 },
         latestAssets: [
           { name: 'lan-drop-setup-1.3.0.exe', kind: 'exe', isInstaller: true, downloadCount: 690, estHumanInstalls: 687 },
@@ -234,6 +256,7 @@ export function buildDemoSnapshot(version = '1.0.0') {
         deltaRaw: 49,
         deltaInstaller: 41,
         deltaHuman: 39,
+        traffic: { available: true, views14d: 680, uniqueVisitors14d: 210, clones14d: 42, uniqueCloners14d: 24 },
         assetBreakdown: { exe: 940, msi: 0, msix: 0, apk: 520, aab: 0, mac: 0, linux: 0, archive: 380, other: 0, checksum: 350 },
         latestAssets: [
           { name: 'framecap-setup-1.1.0.exe', kind: 'exe', isInstaller: true, downloadCount: 310, estHumanInstalls: 307 },
@@ -302,7 +325,11 @@ export function buildDemoSnapshot(version = '1.0.0') {
       githubDownloads: 14820,
       githubInstallerDownloads: 12940,
       githubHumanInstalls: 11480,
+      githubAssetHitsFiltered: 11480,
       githubStars: 2840,
+      githubTrafficAvailable: true,
+      githubTrafficViews14d: 4820,
+      githubUniqueVisitors14d: 1490,
       packageMonthlyDownloads: 18940,
       revenueOrders: 48,
       revenueCents: 71952,

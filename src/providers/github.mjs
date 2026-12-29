@@ -4,7 +4,7 @@ import path from 'node:path';
 import { httpRequest, safeNum, safeTime } from '../http-client.mjs';
 
 export const GITHUB_CACHE_TTL_MS = 5 * 60 * 1000;
-export const GITHUB_CACHE_SCHEMA_VERSION = 3;
+export const GITHUB_CACHE_SCHEMA_VERSION = 4;
 
 export function isInstallerAsset(name) {
   const s = String(name || '').trim().toLowerCase();
@@ -189,6 +189,17 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     activeRepos: 0,
   };
 
+  const emptyTraffic = {
+    available: false,
+    trafficUnavailable: true,
+    reason: 'unconfigured',
+    views14d: 0,
+    uniqueVisitors14d: 0,
+    clones14d: 0,
+    uniqueCloners14d: 0,
+    topReferrers: [],
+  };
+
   if (!owner) {
     return {
       ok: false,
@@ -196,8 +207,9 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
       label: 'GitHub Releases',
       handle: 'Not configured',
       url: 'https://github.com',
-      error: 'Add your GitHub username or org in Setup to track releases, stars, and Est. Human Installs.',
+      error: 'Add your GitHub username or org in Setup to track releases, stars, asset hits, and 14-day repo traffic.',
       stats: emptyStats,
+      traffic: emptyTraffic,
       repos: [],
       trackedPrs: [],
       historyDeltas: { delta24hRaw: null, delta24hInstaller: null, delta7dRaw: null, delta7dInstaller: null },
@@ -440,6 +452,91 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     (b.stars - a.stars)
   );
 
+  // Optional GitHub Repo Traffic API (/traffic/views, /traffic/clones, /traffic/popular/referrers)
+  // Requires a GITHUB_TOKEN with push/traffic access; degrades cleanly with trafficUnavailable=true if unauthenticated or 403.
+  const trafficByRepo = new Map();
+  let trafficSummary = {
+    available: false,
+    trafficUnavailable: true,
+    reason: ghToken ? 'no_repos' : 'token_required',
+    views14d: 0,
+    uniqueVisitors14d: 0,
+    clones14d: 0,
+    uniqueCloners14d: 0,
+    topReferrers: [],
+  };
+
+  if (ghToken && repoResults.length > 0) {
+    const trafficTargets = repoResults.filter((r) => r.ok).slice(0, 6);
+    const referrerMap = new Map();
+    let anyTrafficOk = false;
+    let sawForbidden = false;
+
+    for (const r of trafficTargets) {
+      const baseTraffic = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(r.repo)}/traffic`;
+      const viewsRes = await githubGetJson(`${baseTraffic}/views`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 }));
+      trackRate(viewsRes);
+      if (viewsRes.rateLimited && viewsRes.status === 429) rateLimited = true;
+      if (viewsRes.status === 401 || viewsRes.status === 403) {
+        sawForbidden = true;
+        // Short-circuit if first repo rejects traffic permissions (read-only PAT without push/traffic scope)
+        if (!anyTrafficOk) break;
+        continue;
+      }
+      if (!viewsRes.ok || !viewsRes.json) continue;
+
+      const [clonesRes, refRes] = await Promise.all([
+        githubGetJson(`${baseTraffic}/clones`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
+        githubGetJson(`${baseTraffic}/popular/referrers`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
+      ]);
+      trackRate(clonesRes);
+      trackRate(refRes);
+
+      const repoTraffic = {
+        available: true,
+        views14d: safeNum(viewsRes.json.count),
+        uniqueVisitors14d: safeNum(viewsRes.json.uniques),
+        clones14d: clonesRes.ok ? safeNum(clonesRes.json?.count) : 0,
+        uniqueCloners14d: clonesRes.ok ? safeNum(clonesRes.json?.uniques) : 0,
+      };
+      trafficByRepo.set(r.repo.toLowerCase(), repoTraffic);
+      anyTrafficOk = true;
+      trafficSummary.views14d += repoTraffic.views14d;
+      trafficSummary.uniqueVisitors14d += repoTraffic.uniqueVisitors14d;
+      trafficSummary.clones14d += repoTraffic.clones14d;
+      trafficSummary.uniqueCloners14d += repoTraffic.uniqueCloners14d;
+
+      if (refRes.ok && Array.isArray(refRes.json)) {
+        for (const ref of refRes.json) {
+          const name = String(ref?.referrer || '').trim();
+          if (!name) continue;
+          const prev = referrerMap.get(name) || { referrer: name, count: 0, uniques: 0 };
+          prev.count += safeNum(ref.count);
+          prev.uniques += safeNum(ref.uniques);
+          referrerMap.set(name, prev);
+        }
+      }
+    }
+
+    if (anyTrafficOk) {
+      trafficSummary.available = true;
+      trafficSummary.trafficUnavailable = false;
+      trafficSummary.reason = '';
+      trafficSummary.topReferrers = [...referrerMap.values()]
+        .sort((a, b) => (b.uniques - a.uniques) || (b.count - a.count))
+        .slice(0, 8);
+    } else if (sawForbidden) {
+      trafficSummary.reason = 'push_scope_required';
+    } else {
+      trafficSummary.reason = 'unavailable';
+    }
+  }
+
+  for (const r of repoResults) {
+    const t = trafficByRepo.get(String(r.repo || '').toLowerCase());
+    r.traffic = t || { available: false, views14d: 0, uniqueVisitors14d: 0, clones14d: 0, uniqueCloners14d: 0 };
+  }
+
   const trackedPrs = [];
   for (const { prRepo, res } of prSearchResults) {
     if (res.rateLimited) rateLimited = true;
@@ -475,6 +572,11 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     activeRepos: repoResults.filter((r) => r.ok && r.releasesCount > 0).length,
     totalPublicRepos: ownerRepos.filter((r) => !r.fork).length || repoResults.length,
     crawlerHitsPerAsset: crawlerHits,
+    trafficAvailable: trafficSummary.available,
+    trafficViews14d: trafficSummary.views14d,
+    trafficUniqueVisitors14d: trafficSummary.uniqueVisitors14d,
+    trafficClones14d: trafficSummary.clones14d,
+    trafficUniqueCloners14d: trafficSummary.uniqueCloners14d,
   };
 
   const payload = {
@@ -489,6 +591,8 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     rateLimitRemaining: minRateLimitRemaining,
     error: !userRes.ok && !repoResults.some((r) => r.ok) ? (userRes.json?.message || 'GitHub API unavailable') : '',
     stats,
+    traffic: trafficSummary,
+    assetHitsNote: 'Public GitHub Release asset counts include automated winget validation VMs, AV scanners, and mirror bots (not verified human installs).',
     repos: applyRepoDeltas(repoResults, prevState),
     trackedPrs,
     historyDeltas: computeHistoryDeltas(stats, prevState),
