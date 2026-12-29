@@ -16,6 +16,13 @@ import {
   lintDraft,
 } from './drafts.mjs';
 import { DEFAULT_BEAM_ECOSYSTEM_URL, beamFlexCardToPhone } from './ecosystem-beam.mjs';
+import {
+  DIRECTORY_STATUSES,
+  OUTREACH_STATUSES,
+  WAITWALL_STATUSES,
+  buildDemoGrowthTracker,
+  createGrowthTrackerStore,
+} from './growth-tracker.mjs';
 import { createOAuthSessionManager, renderCallbackHtml } from './oauth-broker.mjs';
 import {
   PULSE_VERSION,
@@ -93,6 +100,7 @@ export function createPulseServer({
   demoMode = false,
   collectFn = collectSnapshot,
   oauthHttp = undefined,
+  growthHttp = undefined,
   beamUrl = DEFAULT_BEAM_ECOSYSTEM_URL,
   beamTransport = undefined,
   onShutdown = null,
@@ -106,6 +114,7 @@ export function createPulseServer({
 
   let activePort = port;
   const draftStore = createDraftStore(store.draftsPath);
+  const growthStore = createGrowthTrackerStore(store.growthTrackerPath, store.growthCachePath);
   const oauth = createOAuthSessionManager({
     store,
     getCallbackUrl: () => `http://127.0.0.1:${activePort}/oauth/callback`,
@@ -375,6 +384,65 @@ export function createPulseServer({
           ...(beamTransport ? { transport: beamTransport } : {}),
         });
         return sendJson(res, result, result.status || (result.ok ? 200 : 502));
+      }
+
+      if (method === 'GET' && url.pathname === '/api/growth-tracker') {
+        if (cache.isDemoMode()) {
+          return sendJson(res, {
+            ...buildDemoGrowthTracker(),
+            directoryStatuses: DIRECTORY_STATUSES,
+            outreachStatuses: OUTREACH_STATUSES,
+            waitWallStatuses: WAITWALL_STATUSES,
+          });
+        }
+        const force = url.searchParams.get('refresh') === '1';
+        let inboxItems = [];
+        try {
+          const snap = await cache.getSnapshot({ force: false });
+          inboxItems = Array.isArray(snap?.supportInbox?.items) ? snap.supportInbox.items : [];
+        } catch {
+          inboxItems = [];
+        }
+        const tracker = await growthStore.collect({
+          secrets: store.readSecrets(),
+          inboxItems,
+          ...(growthHttp ? { http: growthHttp } : {}),
+          force,
+        });
+        return sendJson(res, {
+          ...tracker,
+          directoryStatuses: DIRECTORY_STATUSES,
+          outreachStatuses: OUTREACH_STATUSES,
+          waitWallStatuses: WAITWALL_STATUSES,
+        });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/growth-tracker/item') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        if (cache.isDemoMode()) {
+          return sendJson(res, { ok: false, error: 'Exit Demo Mode to edit local growth-tracker.json.' }, 400);
+        }
+        const result = growthStore.upsertItem({
+          section: body.section,
+          item: body.item || body,
+          action: body.action || 'upsert',
+        });
+        let inboxItems = [];
+        try {
+          const snap = await cache.getSnapshot({ force: false });
+          inboxItems = Array.isArray(snap?.supportInbox?.items) ? snap.supportInbox.items : [];
+        } catch {
+          inboxItems = [];
+        }
+        const tracker = await growthStore.collect({
+          secrets: store.readSecrets(),
+          inboxItems,
+          ...(growthHttp ? { http: growthHttp } : {}),
+          force: false,
+        });
+        return sendJson(res, { ok: true, result, tracker });
       }
 
       if (method === 'POST' && url.pathname === '/api/oauth/start') {

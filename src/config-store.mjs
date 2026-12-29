@@ -353,6 +353,8 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
   const statePath = path.join(rootDir, 'state.json');
   const draftsPath = path.join(rootDir, 'drafts.json');
   const exportsDir = path.join(rootDir, 'exports');
+  const growthTrackerPath = path.join(rootDir, 'growth-tracker.json');
+  const growthCachePath = path.join(rootDir, 'growth-cache.json');
   const githubCachePath = path.join(rootDir, 'github-cache.json');
   const snapshotCachePath = path.join(rootDir, 'snapshot-cache.json');
 
@@ -507,6 +509,8 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
     statePath,
     draftsPath,
     exportsDir,
+    growthTrackerPath,
+    growthCachePath,
     githubCachePath,
     snapshotCachePath,
     loadConfig,

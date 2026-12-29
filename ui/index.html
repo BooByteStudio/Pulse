@@ -108,6 +108,88 @@
       <div id="releasesBody"></div>
     </section>
 
+    <section id="growthPanel" class="panel">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <h2 class="panel-title">Growth &amp; Distribution Monitor</h2>
+          <div class="panel-desc">Package manager PRs, directory submissions, creator outreach with Gmail reply detection, website funnel, and store/signing wait-walls</div>
+        </div>
+        <div class="panel-meta">
+          <div id="growthMeta" class="panel-meta"></div>
+          <button id="btnGrowthAdd" type="button" class="btn btn-sm">+ Add Item</button>
+          <button id="btnGrowthRefresh" type="button" class="btn btn-sm btn-primary">Refresh Growth</button>
+        </div>
+      </div>
+
+      <div class="growth-tabs" role="tablist" aria-label="Growth Monitor Pillar">
+        <button id="btnGrowthTabOverview" type="button" class="seg-btn active" role="tab" aria-selected="true">Overview</button>
+        <button id="btnGrowthTabPrs" type="button" class="seg-btn" role="tab" aria-selected="false">Package PRs</button>
+        <button id="btnGrowthTabDirs" type="button" class="seg-btn" role="tab" aria-selected="false">Directories</button>
+        <button id="btnGrowthTabOutreach" type="button" class="seg-btn" role="tab" aria-selected="false">Outreach</button>
+        <button id="btnGrowthTabFunnel" type="button" class="seg-btn" role="tab" aria-selected="false">Funnel &amp; Wait-Walls</button>
+      </div>
+
+      <form id="growthForm" class="draft-editor hidden">
+        <div class="draft-editor-head">
+          <strong>Add Growth &amp; Distribution Item</strong>
+          <button id="btnCancelGrowthAdd" type="button" class="btn btn-sm">Cancel</button>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="growthSection">Pillar</label>
+            <select id="growthSection" class="input">
+              <option value="directories">Directory / Launch Submission</option>
+              <option value="outreach">Creator / Newsletter Outreach</option>
+              <option value="packagePrs">Package Manager PR</option>
+              <option value="waitWalls">Store / Signing Wait-Wall</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="growthStatus">Status</label>
+            <select id="growthStatus" class="input">
+              <option value="submitted">submitted</option>
+              <option value="live">live</option>
+              <option value="queued">queued</option>
+              <option value="pending">pending</option>
+              <option value="sent">sent</option>
+              <option value="replied">replied</option>
+              <option value="staged">staged</option>
+              <option value="waiting">waiting</option>
+              <option value="in_progress">in_progress</option>
+              <option value="under_review">under_review</option>
+              <option value="hold">hold</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="growthName">Name / Label (or owner/repo for PR)</label>
+            <input id="growthName" class="input" type="text" maxlength="100" required placeholder="e.g. SaaSHub or microsoft/winget-pkgs">
+          </div>
+          <div class="field">
+            <label for="growthMetaField">Wave / App Tag / PR # / Reference</label>
+            <input id="growthMetaField" class="input" type="text" maxlength="80" placeholder="e.g. Wave 3B, Pulse, or 520892">
+          </div>
+          <div class="field">
+            <label for="growthUrl">Direct URL (optional)</label>
+            <input id="growthUrl" class="input" type="url" maxlength="300" placeholder="https://...">
+          </div>
+          <div class="field">
+            <label for="growthMatchDomains">Gmail Reply Match Domains (comma-separated, optional)</label>
+            <input id="growthMatchDomains" class="input mono" type="text" maxlength="160" placeholder="e.g. console.dev, selfh.st">
+          </div>
+          <div class="field full">
+            <label for="growthNotes">Notes (optional)</label>
+            <input id="growthNotes" class="input" type="text" maxlength="240" placeholder="Short factual note">
+          </div>
+        </div>
+        <div class="draft-editor-footer">
+          <span class="field-hint">Saved locally to growth-tracker.json (zero cloud sync, zero PII).</span>
+          <button id="btnSaveGrowthItem" type="submit" class="btn btn-sm btn-primary">Save Item</button>
+        </div>
+      </form>
+
+      <div id="growthBody"></div>
+    </section>
+
     <section id="funnelPanel" class="panel hidden">
       <div class="panel-head">
         <div class="panel-title-wrap">
@@ -267,7 +349,7 @@
 
     <footer class="app-footer">
       <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero telemetry | AGPL-3.0</div>
-      <div class="kbd-hint">Keys: [R] Refresh | [F] Flex Card | [Q] Drafts | [S] Settings | [D] Demo</div>
+      <div class="kbd-hint">Keys: [R] Refresh | [F] Flex Card | [G] Growth | [Q] Drafts | [S] Settings | [D] Demo</div>
       <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a></div>
     </footer>
   </div>

@@ -57,6 +57,8 @@ const state = {
   drafts: [],
   draftCounts: { total: 0, scheduledUpcoming: 0, byStatus: {} },
   editingDraftId: null,
+  growth: null,
+  growthTab: 'overview',
   hideOwner: true,
   onboardingDismissed: false,
   flex: {
@@ -2091,6 +2093,390 @@ async function loadSnapshot(force = false) {
   }
 }
 
+function growthStatusPillClass(status) {
+  const s = String(status || '').toLowerCase();
+  if (s === 'live' || s === 'merged' || s === 'approved' || s === 'published') return 'pill pill-green';
+  if (s === 'replied') return 'pill pill-p1';
+  if (s === 'open' || s === 'submitted' || s === 'sent') return 'pill pill-cyan';
+  if (s === 'action_required' || s === 'hold' || s === 'closed') return 'pill pill-red';
+  if (s === 'waiting' || s === 'in_progress' || s === 'under_review' || s === 'pending') return 'pill pill-p1';
+  return 'pill';
+}
+
+function nextCycleStatus(section, current) {
+  const cycles = {
+    directories: ['queued', 'pending', 'submitted', 'live', 'hold'],
+    outreach: ['staged', 'sent', 'replied', 'published', 'hold'],
+    waitWalls: ['waiting', 'in_progress', 'under_review', 'action_required', 'approved'],
+  };
+  const seq = cycles[section] || [];
+  if (!seq.length) return current;
+  const idx = seq.indexOf(String(current || '').toLowerCase());
+  return seq[(idx + 1) % seq.length];
+}
+
+async function loadGrowthTracker(force = false) {
+  const btn = $('btnGrowthRefresh');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = force ? 'Refreshing...' : 'Loading...';
+  }
+  try {
+    const res = await apiJson(force ? '/api/growth-tracker?refresh=1' : '/api/growth-tracker');
+    if (res.ok) {
+      state.growth = res;
+      renderGrowthTracker();
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Refresh Growth';
+    }
+  }
+}
+
+async function updateGrowthStatus(section, item, nextStatus) {
+  const res = await apiJson('/api/growth-tracker/item', {
+    method: 'POST',
+    body: JSON.stringify({
+      section,
+      action: 'upsert',
+      item: { ...item, status: nextStatus },
+    }),
+  });
+  if (res.ok && res.tracker) {
+    state.growth = res.tracker;
+    renderGrowthTracker();
+    showToast(`Updated "${item.name}" to ${nextStatus.toUpperCase()}.`);
+  } else {
+    showToast(res.error || 'Could not update growth item.', true);
+  }
+}
+
+function renderMatchedReplyBox(matchedReply, labelPrefix = 'Live Gmail Reply') {
+  if (!matchedReply) return null;
+  const href = safeHref(matchedReply.url);
+  return el(
+    'div',
+    { class: 'growth-reply-banner' },
+    el(
+      'div',
+      { class: 'comment-author-wrap' },
+      el('span', { class: matchedReply.priority === 'P0' ? 'pill pill-p0' : 'pill pill-p1', text: `${labelPrefix} (${matchedReply.priority})` }),
+      el('span', { class: 'comment-time', text: fmtRelativeTime(matchedReply.receivedAt) })
+    ),
+    el('div', { text: `${matchedReply.subject || '(No subject)'}` }),
+    el(
+      'div',
+      { class: 'comment-context' },
+      `From: ${matchedReply.from || 'Sender'} `,
+      href ? el('a', { class: 'quick-link', href, target: '_blank', rel: 'noopener noreferrer', text: 'Open Thread ->' }) : null
+    )
+  );
+}
+
+function renderGrowthTracker() {
+  const g = state.growth;
+  const body = $('growthBody');
+  const meta = $('growthMeta');
+  if (!body || !meta) return;
+  body.textContent = '';
+  meta.textContent = '';
+
+  const tabs = [
+    ['overview', 'btnGrowthTabOverview'],
+    ['prs', 'btnGrowthTabPrs'],
+    ['dirs', 'btnGrowthTabDirs'],
+    ['outreach', 'btnGrowthTabOutreach'],
+    ['funnel', 'btnGrowthTabFunnel'],
+  ];
+  for (const [key, id] of tabs) {
+    const b = $(id);
+    if (!b) continue;
+    b.classList.toggle('active', state.growthTab === key);
+    b.setAttribute('aria-selected', String(state.growthTab === key));
+  }
+
+  if (!g) {
+    body.appendChild(el('div', { class: 'empty-state', text: 'Loading Growth & Distribution Monitor...' }));
+    return;
+  }
+
+  const s = g.summary || {};
+  meta.appendChild(el('span', { class: 'pill pill-cyan mono', text: `PRs ${fmtInt(s.prsMerged)}/${fmtInt(s.prsTotal)} Merged` }));
+  meta.appendChild(el('span', { class: 'pill pill-green mono', text: `Dirs ${fmtInt(s.dirsLive)} Live / ${fmtInt(s.dirsSubmitted)} Sub` }));
+  meta.appendChild(el('span', { class: s.outreachReplied > 0 ? 'pill pill-p1 mono' : 'pill mono', text: `Outreach ${fmtInt(s.outreachReplied)} Replied` }));
+  if (s.routesTotal > 0) {
+    meta.appendChild(el('span', { class: s.routesOk === s.routesTotal ? 'pill pill-green mono' : 'pill pill-red mono', text: `Routes ${s.routesOk}/${s.routesTotal} OK` }));
+  }
+
+  if (!g.configured && !g.demoMode) {
+    body.appendChild(
+      el(
+        'div',
+        { class: 'empty-state' },
+        'No local growth-tracker.json items yet. Click "+ Add Item" to track package manager PRs, directory submissions, creator outreach, or store reviews.'
+      )
+    );
+    return;
+  }
+
+  const tab = state.growthTab;
+
+  if (tab === 'overview') {
+    const strip = el(
+      'div',
+      { class: 'metric-strip' },
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Package PRs' }),
+        el('div', { class: 'mini-metric-val', text: `${fmtInt(s.prsOpen)} Open | ${fmtInt(s.prsMerged)} Merged` }),
+        el('div', { class: 'mini-metric-sub', text: `${fmtInt(s.prsPipelinePassed)}/${fmtInt(s.prsTotal)} Azure Pipeline Passed | ${fmtInt(s.prsHumanComments)} human comments` })
+      ),
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Directories & Launches' }),
+        el('div', { class: 'mini-metric-val', text: `${fmtInt(s.dirsLive)} Live` }),
+        el('div', { class: 'mini-metric-sub', text: `${fmtInt(s.dirsSubmitted)} submitted | ${fmtInt(s.dirsPending)} queued/pending (${fmtInt(s.dirsTotal)} total)` })
+      ),
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Creator Outreach' }),
+        el('div', { class: 'mini-metric-val', text: `${fmtInt(s.outreachReplied)} Replied` }),
+        el('div', { class: 'mini-metric-sub', text: `${fmtInt(s.outreachTotalSent)} pitches sent across ${fmtInt(s.outreachTotal)} waves` })
+      ),
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Website & Wait-Walls' }),
+        el('div', { class: 'mini-metric-val', text: g.funnel?.stats ? `${fmtInt(g.funnel.stats.foundingClaimed)}/${fmtInt(g.funnel.stats.foundingMax)} Founding` : `${fmtInt(s.routesOk)}/${fmtInt(s.routesTotal)} Routes` }),
+        el('div', { class: 'mini-metric-sub', text: `${fmtInt(g.funnel?.metrics?.downloads || 0)} DLs | ${fmtInt(g.funnel?.metrics?.benchCount || 0)} Bench | ${fmtInt(s.waitWallsTotal)} Wait-Walls` })
+      )
+    );
+    body.appendChild(strip);
+  }
+
+  if (tab === 'overview' || tab === 'prs') {
+    const prs = Array.isArray(g.packagePrs) ? g.packagePrs : [];
+    if (prs.length > 0) {
+      if (tab === 'overview') body.appendChild(el('div', { class: 'growth-section-title', text: 'Package Manager PR Tracker' }));
+      const grid = el('div', { class: 'growth-grid' });
+      for (const pr of prs) {
+        const href = safeHref(pr.url);
+        const cardCls = `growth-card ${pr.state === 'MERGED' ? 'state-live' : 'state-open'}`;
+        grid.appendChild(
+          el(
+            'div',
+            { class: cardCls },
+            el(
+              'div',
+              { class: 'comment-head' },
+              el(
+                'div',
+                { class: 'comment-author-wrap' },
+                el('span', { class: growthStatusPillClass(pr.state), text: pr.state || 'OPEN' }),
+                el('span', { class: 'pill mono', text: pr.app || 'Package' }),
+                pr.azurePipelinePassed ? el('span', { class: 'pill pill-green', text: 'Azure-Pipeline-Passed' }) : null
+              ),
+              el('span', { class: 'comment-time mono', text: `#${pr.number}` })
+            ),
+            href
+              ? el('a', { class: 'repo-name', href, target: '_blank', rel: 'noopener noreferrer', text: pr.title || pr.label })
+              : el('div', { class: 'repo-name', text: pr.title || pr.label }),
+            el(
+              'div',
+              { class: 'repo-stats' },
+              el('span', {}, 'Assignee: ', el('strong', { text: pr.assignee || 'Unassigned' })),
+              el('span', {}, 'Human Reviews: ', el('strong', { text: fmtInt(pr.humanCommentsCount) })),
+              pr.cachedFallback ? el('span', { class: 'field-hint', text: '(cached)' }) : null
+            ),
+            pr.latestHumanComment
+              ? el('div', { class: 'comment-context', text: `Latest human (${pr.latestHumanComment.author}): ${pr.latestHumanComment.snippet}` })
+              : null
+          )
+        );
+      }
+      body.appendChild(grid);
+    }
+  }
+
+  if (tab === 'overview' || tab === 'dirs') {
+    const dirs = Array.isArray(g.directories) ? g.directories : [];
+    if (dirs.length > 0) {
+      if (tab === 'overview') body.appendChild(el('div', { class: 'growth-section-title', text: 'Directories & Launch Submissions' }));
+      const grid = el('div', { class: 'growth-grid' });
+      for (const d of dirs) {
+        const href = safeHref(d.url);
+        const cardCls = `growth-card ${d.status === 'live' ? 'state-live' : d.repliedDetected ? 'state-replied' : ''}`;
+        const nextSt = nextCycleStatus('directories', d.status);
+        grid.appendChild(
+          el(
+            'div',
+            { class: cardCls },
+            el(
+              'div',
+              { class: 'comment-head' },
+              el(
+                'div',
+                { class: 'comment-author-wrap' },
+                el('span', { class: growthStatusPillClass(d.status), text: String(d.status || 'queued').toUpperCase() }),
+                d.repliedDetected ? el('span', { class: 'pill pill-p1', text: 'GMAIL ACTIVITY' }) : null
+              ),
+              !g.demoMode
+                ? el('button', {
+                    type: 'button',
+                    class: 'seg-btn seg-btn-xs',
+                    text: `Mark ${nextSt}`,
+                    onClick: () => updateGrowthStatus('directories', d, nextSt),
+                  })
+                : null
+            ),
+            href
+              ? el('a', { class: 'repo-name', href, target: '_blank', rel: 'noopener noreferrer', text: d.name })
+              : el('div', { class: 'repo-name', text: d.name }),
+            d.notes ? el('div', { class: 'comment-context', text: d.notes }) : null,
+            renderMatchedReplyBox(d.matchedReply, 'Gmail Notice')
+          )
+        );
+      }
+      body.appendChild(grid);
+    }
+  }
+
+  if (tab === 'overview' || tab === 'outreach') {
+    const out = Array.isArray(g.outreach) ? g.outreach : [];
+    if (out.length > 0) {
+      if (tab === 'overview') body.appendChild(el('div', { class: 'growth-section-title', text: 'Creator & Newsletter Outreach + Gmail Cross-Match' }));
+      const grid = el('div', { class: 'growth-grid' });
+      for (const o of out) {
+        const eff = o.effectiveStatus || o.status;
+        const href = safeHref(o.url);
+        const cardCls = `growth-card ${eff === 'replied' ? 'state-replied' : eff === 'published' ? 'state-live' : ''}`;
+        const nextSt = nextCycleStatus('outreach', o.status);
+        grid.appendChild(
+          el(
+            'div',
+            { class: cardCls },
+            el(
+              'div',
+              { class: 'comment-head' },
+              el(
+                'div',
+                { class: 'comment-author-wrap' },
+                el('span', { class: growthStatusPillClass(eff), text: String(eff || 'staged').toUpperCase() }),
+                el('span', { class: 'pill mono', text: o.wave || 'Outreach' }),
+                o.sentCount > 0 ? el('span', { class: 'pill', text: `${fmtInt(o.sentCount)} Sent` }) : null
+              ),
+              !g.demoMode
+                ? el('button', {
+                    type: 'button',
+                    class: 'seg-btn seg-btn-xs',
+                    text: `Mark ${nextSt}`,
+                    onClick: () => updateGrowthStatus('outreach', o, nextSt),
+                  })
+                : null
+            ),
+            href
+              ? el('a', { class: 'repo-name', href, target: '_blank', rel: 'noopener noreferrer', text: o.name })
+              : el('div', { class: 'repo-name', text: o.name }),
+            o.notes ? el('div', { class: 'comment-context', text: o.notes }) : null,
+            renderMatchedReplyBox(o.matchedReply, 'REPLIED via Gmail')
+          )
+        );
+      }
+      body.appendChild(grid);
+    }
+  }
+
+  if (tab === 'overview' || tab === 'funnel') {
+    const fn = g.funnel;
+    if (fn && fn.configured) {
+      body.appendChild(el('div', { class: 'growth-section-title', text: 'Website Growth Funnel & Landing Page Health' }));
+      const fnCard = el('div', { class: 'growth-card' });
+      const statsRow = el('div', { class: 'repo-stats' });
+      if (fn.stats) {
+        statsRow.appendChild(el('span', {}, 'Founding: ', el('strong', { text: `${fmtInt(fn.stats.foundingClaimed)}/${fmtInt(fn.stats.foundingMax)}` })));
+        statsRow.appendChild(el('span', {}, 'Users: ', el('strong', { text: fmtInt(fn.stats.registeredUsers) })));
+        statsRow.appendChild(el('span', {}, 'Apps: ', el('strong', { text: fmtInt(fn.stats.totalApps) })));
+      }
+      if (fn.metrics) {
+        statsRow.appendChild(el('span', {}, '30d DLs: ', el('strong', { text: fmtInt(fn.metrics.downloads) })));
+        statsRow.appendChild(el('span', {}, 'Checkout Clicks: ', el('strong', { text: fmtInt(fn.metrics.checkoutClicks) })));
+        statsRow.appendChild(el('span', {}, 'Bench Cards: ', el('strong', { text: fmtInt(fn.metrics.benchCount) })));
+      }
+      fnCard.appendChild(statsRow);
+
+      if (fn.metrics?.downloadsByApp) {
+        const appPills = el('div', { class: 'os-pills' });
+        for (const [appKey, dlVal] of Object.entries(fn.metrics.downloadsByApp)) {
+          appPills.appendChild(el('span', { class: 'pill pill-cyan mono', text: `${appKey}: ${fmtInt(dlVal)}` }));
+        }
+        fnCard.appendChild(appPills);
+      }
+
+      if (Array.isArray(fn.routes) && fn.routes.length > 0) {
+        const rtWrap = el('div', { class: 'growth-route-grid' });
+        for (const rt of fn.routes) {
+          const href = safeHref(rt.url);
+          const pill = el('span', {
+            class: rt.ok ? 'pill pill-green mono' : 'pill pill-red mono',
+            text: `${rt.label} (${rt.status || 'ERR'})`,
+          });
+          rtWrap.appendChild(
+            href ? el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, pill) : pill
+          );
+        }
+        fnCard.appendChild(rtWrap);
+      }
+      body.appendChild(fnCard);
+    }
+
+    const waits = Array.isArray(g.waitWalls) ? g.waitWalls : [];
+    if (waits.length > 0) {
+      body.appendChild(el('div', { class: 'growth-section-title', text: 'Store & Signing Wait-Wall Status' }));
+      const grid = el('div', { class: 'growth-grid' });
+      for (const w of waits) {
+        const href = safeHref(w.url);
+        const cardCls = `growth-card ${w.repliedDetected || w.status === 'action_required' ? 'state-alert' : w.status === 'approved' ? 'state-live' : ''}`;
+        const nextSt = nextCycleStatus('waitWalls', w.status);
+        grid.appendChild(
+          el(
+            'div',
+            { class: cardCls },
+            el(
+              'div',
+              { class: 'comment-head' },
+              el(
+                'div',
+                { class: 'comment-author-wrap' },
+                el('span', { class: growthStatusPillClass(w.status), text: String(w.status || 'waiting').replace(/_/g, ' ').toUpperCase() }),
+                w.reference ? el('span', { class: 'pill mono', text: w.reference }) : null
+              ),
+              !g.demoMode
+                ? el('button', {
+                    type: 'button',
+                    class: 'seg-btn seg-btn-xs',
+                    text: `Mark ${nextSt}`,
+                    onClick: () => updateGrowthStatus('waitWalls', w, nextSt),
+                  })
+                : null
+            ),
+            href
+              ? el('a', { class: 'repo-name', href, target: '_blank', rel: 'noopener noreferrer', text: w.name })
+              : el('div', { class: 'repo-name', text: w.name }),
+            w.notes ? el('div', { class: 'comment-context', text: `${w.updatedDate ? `[${w.updatedDate}] ` : ''}${w.notes}` }) : null,
+            renderMatchedReplyBox(w.matchedReply, 'P0 / Inbox Alert')
+          )
+        );
+      }
+      body.appendChild(grid);
+    }
+  }
+}
+
 async function setDemoMode(enabled) {
   const res = await apiJson('/api/demo', {
     method: 'POST',
@@ -2098,7 +2484,7 @@ async function setDemoMode(enabled) {
   });
   if (res.ok && res.snapshot) {
     renderAll(res.snapshot);
-    await loadDrafts();
+    await Promise.all([loadDrafts(), loadGrowthTracker(false)]);
     showToast(enabled ? 'Demo Mode active.' : 'Switched back to your live dashboard.');
   }
 }
@@ -2244,6 +2630,64 @@ function wireEvents() {
 
   $('btnOAuthYoutube').addEventListener('click', () => startOAuthConnect('youtube'));
   $('btnOAuthGmail').addEventListener('click', () => startOAuthConnect('gmail_readonly'));
+
+  // Growth & Distribution Monitor events
+  $('btnGrowthRefresh').addEventListener('click', () => loadGrowthTracker(true));
+  $('btnGrowthAdd').addEventListener('click', () => {
+    $('growthForm').classList.toggle('hidden');
+  });
+  $('btnCancelGrowthAdd').addEventListener('click', () => $('growthForm').classList.add('hidden'));
+  for (const [key, id] of [
+    ['overview', 'btnGrowthTabOverview'],
+    ['prs', 'btnGrowthTabPrs'],
+    ['dirs', 'btnGrowthTabDirs'],
+    ['outreach', 'btnGrowthTabOutreach'],
+    ['funnel', 'btnGrowthTabFunnel'],
+  ]) {
+    $(id).addEventListener('click', () => {
+      state.growthTab = key;
+      renderGrowthTracker();
+    });
+  }
+  $('growthForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (state.demoMode) {
+      showToast('Exit Demo Mode to save items to local growth-tracker.json.', true);
+      return;
+    }
+    const section = $('growthSection').value;
+    const nameVal = $('growthName').value.trim();
+    const metaVal = $('growthMetaField').value.trim();
+    const statusVal = $('growthStatus').value;
+    const urlVal = $('growthUrl').value.trim();
+    const matchDomains = parseCsvList($('growthMatchDomains').value);
+    const notesVal = $('growthNotes').value.trim();
+
+    let item;
+    if (section === 'packagePrs') {
+      item = { repo: nameVal, number: Number(metaVal) || 0, app: notesVal || 'Package', label: `${nameVal} #${metaVal}`, url: urlVal };
+    } else if (section === 'outreach') {
+      item = { name: nameVal, wave: metaVal || 'Wave', status: statusVal, url: urlVal, matchDomains, notes: notesVal };
+    } else if (section === 'waitWalls') {
+      item = { name: nameVal, reference: metaVal, status: statusVal, url: urlVal, matchDomains, notes: notesVal };
+    } else {
+      item = { name: nameVal, status: statusVal, url: urlVal, matchDomains, notes: notesVal };
+    }
+
+    const res = await apiJson('/api/growth-tracker/item', {
+      method: 'POST',
+      body: JSON.stringify({ section, action: 'upsert', item }),
+    });
+    if (res.ok && res.tracker) {
+      state.growth = res.tracker;
+      $('growthForm').reset();
+      $('growthForm').classList.add('hidden');
+      renderGrowthTracker();
+      showToast('Saved item to local growth-tracker.json.');
+    } else {
+      showToast(res.error || 'Could not save growth item.', true);
+    }
+  });
 
   // Onboarding modal events
   $('btnCloseOnboarding').addEventListener('click', () => {
@@ -2608,6 +3052,9 @@ function wireEvents() {
     } else if (k === 'f') {
       ev.preventDefault();
       openFlexModal();
+    } else if (k === 'g') {
+      ev.preventDefault();
+      $('growthPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (k === 'q') {
       ev.preventDefault();
       state.inboxTab = 'drafts';
@@ -2631,7 +3078,7 @@ async function init() {
     state.credentials = cfgRes.credentials || {};
     state.dataDir = cfgRes.dataDir || '';
   }
-  await Promise.all([loadSnapshot(false), loadDrafts()]);
+  await Promise.all([loadSnapshot(false), loadDrafts(), loadGrowthTracker(false)]);
 }
 
 init();

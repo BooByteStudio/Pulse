@@ -17,6 +17,12 @@ import {
   exportDraftAsReadyPack,
   lintDraft,
 } from '../src/drafts.mjs';
+import {
+  buildDemoGrowthTracker,
+  createGrowthTrackerStore,
+  crossMatchItemsWithInbox,
+  parsePackagePrLive,
+} from '../src/growth-tracker.mjs';
 import { httpRequest } from '../src/http-client.mjs';
 import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
 import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
@@ -1566,6 +1572,203 @@ test('server supports /api/drafts REST CRUD, export, CSRF guard, and Demo Mode p
       reqPath: '/api/drafts',
       headers: mutHeaders,
       body: JSON.stringify({ title: 'Should not write in demo' }),
+    });
+    assert.equal(demoWrite.status, 400);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('growth-tracker parses PR states, filters bot comments, and cross-matches Gmail replies with OTP redaction intact', () => {
+  const parsedPr = parsePackagePrLive(
+    { id: 'pr-1', repo: 'microsoft/winget-pkgs', number: 999001, app: 'SampleApp', label: 'Sample PR' },
+    {
+      state: 'open',
+      merged: false,
+      title: 'New package: Northwind.SampleApp version 1.0.0',
+      html_url: 'https://github.com/microsoft/winget-pkgs/pull/999001',
+      user: { login: 'author-dev' },
+      assignee: { login: 'stephengillie' },
+      labels: [{ name: 'Azure-Pipeline-Passed' }, { name: 'New-Package' }],
+      updated_at: '2026-12-29T18:00:00Z',
+    },
+    [
+      { user: { login: 'microsoft-github-policy-service[bot]' }, body: 'Automated policy check passed.' },
+      { user: { login: 'msftbot' }, body: 'Bot reminder.' },
+      { user: { login: 'author-dev' }, body: 'Self comment.' },
+      { user: { login: 'stephengillie' }, body: 'Manifest looks great, approving now.', created_at: '2026-12-29T18:05:00Z', html_url: 'https://github.com/comment/1' },
+    ]
+  );
+  assert.equal(parsedPr.state, 'OPEN');
+  assert.equal(parsedPr.azurePipelinePassed, true);
+  assert.equal(parsedPr.assignee, 'stephengillie');
+  assert.equal(parsedPr.humanCommentsCount, 1);
+  assert.equal(parsedPr.latestHumanComment.author, 'stephengillie');
+
+  const inboxItems = [
+    {
+      id: 'gm-otp',
+      source: 'gmail',
+      category: 'OTP / Verification Code',
+      from: 'noreply@selfh.st',
+      subject: '931019 is your verification code',
+      snippet: 'Use 931019',
+      priority: 'NOISE',
+      folder: 'INBOX',
+    },
+    {
+      id: 'gm-reply',
+      source: 'gmail',
+      category: 'Console.dev',
+      from: 'editor@console.dev',
+      subject: 'Re: Local-First Launch Feature (code 445566 verification code)',
+      snippet: 'Would love to cover this next week!',
+      priority: 'P1',
+      folder: 'INBOX',
+      receivedAt: '2026-12-29T19:00:00Z',
+      url: 'https://mail.google.com/mail/u/0/#all/gm-reply',
+    },
+  ];
+
+  const matched = crossMatchItemsWithInbox(
+    [
+      { id: 'o1', name: 'Selfh.st', status: 'sent', matchDomains: ['selfh.st'], matchKeywords: [] },
+      { id: 'o2', name: 'Console.dev', status: 'sent', matchDomains: ['console.dev'], matchKeywords: [] },
+    ],
+    inboxItems,
+    { promoteToReplied: true }
+  );
+
+  // OTP noise email is ignored (does not falsely mark Selfh.st as replied)
+  assert.equal(matched[0].repliedDetected, false);
+  assert.equal(matched[0].effectiveStatus, 'sent');
+  // Real editor reply lights up as REPLIED and keeps defense-in-depth OTP redaction intact
+  assert.equal(matched[1].repliedDetected, true);
+  assert.equal(matched[1].effectiveStatus, 'replied');
+  assert.equal(matched[1].matchedReply.subject.includes('445566'), false);
+  assert.equal(matched[1].matchedReply.subject.includes('[REDACTED-OTP]'), true);
+});
+
+test('server supports GET /api/growth-tracker (demo + live caching + funnel routes) and POST /api/growth-tracker/item', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  const gStore = createGrowthTrackerStore(store.growthTrackerPath, store.growthCachePath);
+  gStore.saveTracker({
+    packagePrs: [{ id: 'p1', repo: 'owner/pkg-repo', number: 42, app: 'SampleCLI', label: 'PR #42' }],
+    directories: [{ id: 'd1', name: 'SaaSHub', status: 'queued', url: 'https://saashub.com' }],
+    outreach: [{ id: 'o1', wave: 'Wave 1', name: 'Tech Weekly', status: 'sent', sentCount: 4, matchDomains: ['techweekly.example'] }],
+    funnel: {
+      statsUrl: 'https://example.org/api/stats',
+      metricsUrl: 'https://example.org/api/v1/pulse-metrics',
+      checkRoutes: [
+        { label: '/savings-lab', url: 'https://example.org/savings-lab' },
+        { label: '/alternatives/demo', url: 'https://example.org/alternatives/demo' },
+      ],
+    },
+    waitWalls: [{ id: 'w1', name: 'Code Signing', status: 'in_progress', reference: 'Case #100' }],
+  });
+
+  let prFetchCount = 0;
+  const mockGrowthHttp = async (url) => {
+    if (url.includes('/repos/owner/pkg-repo/pulls/42')) {
+      prFetchCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: { state: 'open', merged: false, title: 'Add SampleCLI 1.0', labels: [{ name: 'Azure-Pipeline-Passed' }], assignee: { login: 'reviewer1' } },
+      };
+    }
+    if (url.includes('/issues/42/comments')) {
+      return { ok: true, status: 200, json: [] };
+    }
+    if (url === 'https://example.org/api/stats') {
+      return { ok: true, status: 200, json: { ok: true, foundingClaimed: 3, foundingMax: 100, registeredUsers: 8, totalApps: 8 } };
+    }
+    if (url === 'https://example.org/api/v1/pulse-metrics') {
+      return { ok: true, status: 200, json: { ok: true, windowDays: 30, totals: { downloads: 50, checkoutClicks: 52, completedOrders: 0, benchCardsPublished: 4 }, downloadsByApp: { cli: 50 }, productFunnel: [] } };
+    }
+    if (url.startsWith('https://example.org/')) {
+      return { ok: true, status: 200, text: 'ok' };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    growthHttp: mockGrowthHttp,
+    collectFn: async () => ({
+      ...buildDemoSnapshot('1.0.0'),
+      demoMode: false,
+      supportInbox: {
+        ok: true,
+        items: [{ id: 'g1', source: 'gmail', category: 'Press', from: 'ed@techweekly.example', subject: 'Loved the demo!', snippet: 'Featured Friday', priority: 'P1', folder: 'INBOX', url: 'https://mail.google.com' }],
+      },
+    }),
+  });
+  const info = await app.listen();
+  const mutHeaders = {
+    Host: `127.0.0.1:${info.port}`,
+    'Content-Type': 'application/json',
+    'X-Pulse-Request': '1',
+  };
+
+  try {
+    // 1. Live GET /api/growth-tracker fetches all 5 pillars & cross-matches Gmail reply
+    const live1 = await rawHttp({ port: info.port, reqPath: '/api/growth-tracker', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(live1.status, 200);
+    assert.equal(live1.json.ok, true);
+    assert.equal(live1.json.configured, true);
+    assert.equal(live1.json.packagePrs[0].azurePipelinePassed, true);
+    assert.equal(live1.json.outreach[0].effectiveStatus, 'replied');
+    assert.equal(live1.json.funnel.stats.foundingClaimed, 3);
+    assert.equal(live1.json.funnel.metrics.benchCount, 4);
+    assert.equal(live1.json.summary.routesOk, 2);
+    assert.equal(prFetchCount, 1);
+
+    // 2. Second GET hits disk TTL cache (zero extra GitHub API calls!)
+    const live2 = await rawHttp({ port: info.port, reqPath: '/api/growth-tracker', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(live2.status, 200);
+    assert.equal(live2.json.cacheStatus, 'hit');
+    assert.equal(prFetchCount, 1);
+
+    // 3. POST /api/growth-tracker/item enforces CSRF and persists status update atomically
+    const noCsrf = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/growth-tracker/item',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: 'directories', item: { id: 'd1', status: 'live' } }),
+    });
+    assert.equal(noCsrf.status, 403);
+
+    const upd = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/growth-tracker/item',
+      headers: mutHeaders,
+      body: JSON.stringify({ section: 'directories', item: { id: 'd1', status: 'live' } }),
+    });
+    assert.equal(upd.status, 200);
+    assert.equal(upd.json.tracker.directories[0].status, 'live');
+    assert.equal(gStore.loadTracker().directories[0].status, 'live');
+
+    // 4. Demo Mode returns clean sample 5-pillar dataset and blocks disk writes
+    await rawHttp({ port: info.port, method: 'POST', reqPath: '/api/demo', headers: mutHeaders, body: JSON.stringify({ enabled: true }) });
+    const demoRes = await rawHttp({ port: info.port, reqPath: '/api/growth-tracker', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(demoRes.status, 200);
+    assert.equal(demoRes.json.demoMode, true);
+    assert.ok(demoRes.json.packagePrs.length >= 2);
+    assert.ok(buildDemoGrowthTracker().summary.outreachReplied >= 1);
+
+    const demoWrite = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/growth-tracker/item',
+      headers: mutHeaders,
+      body: JSON.stringify({ section: 'directories', item: { name: 'Blocked in Demo', status: 'live' } }),
     });
     assert.equal(demoWrite.status, 400);
   } finally {
