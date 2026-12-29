@@ -1514,6 +1514,20 @@ test('server supports /api/drafts REST CRUD, export, CSRF guard, and Demo Mode p
   }
 });
 
+test('OAuth connect UI opens synchronous placeholder tab before await and renders safe DOM fallback link', () => {
+  const appJs = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+  const startIdx = appJs.indexOf('async function startOAuthConnect(');
+  assert.ok(startIdx > 0, 'startOAuthConnect must exist in ui/app.js');
+  const fnSlice = appJs.slice(startIdx, startIdx + 2200);
+  const openIdx = fnSlice.indexOf("window.open('about:blank', '_blank')");
+  const fetchIdx = fnSlice.indexOf("await apiJson('/api/oauth/start'");
+  assert.ok(openIdx > 0 && fetchIdx > 0 && openIdx < fetchIdx, 'window.open placeholder must run synchronously BEFORE await fetch');
+  assert.equal(fnSlice.includes('popup.location.href = safeAuthUrl'), true);
+  assert.equal(fnSlice.includes('popup.close()'), true);
+  assert.equal(appJs.includes('Open Google Consent ->'), true);
+  assert.equal(/innerHTML/i.test(fnSlice), false, 'OAuth status fallback must never use innerHTML');
+});
+
 test('CLI entrypoint uses LF line endings for macOS/Linux npx compatibility', () => {
   const binBytes = fs.readFileSync(path.join(REPO_ROOT, 'bin', 'boobyte-pulse.mjs'));
   assert.equal(binBytes.includes(0x0d), false, 'bin/boobyte-pulse.mjs must use LF (no CRLF bytes)');

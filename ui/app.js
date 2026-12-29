@@ -1043,16 +1043,22 @@ function renderSupportInbox(snap) {
   }
 
   if (!si.gmailConfigured) {
+    const setupFallback = el('div', { id: 'supportOAuthFallback', class: 'field-hint hidden' });
     body.appendChild(
       el(
         'div',
         { class: 'unconfigured-strip' },
-        el('span', { text: si.setupHint || 'Authorize read-only Gmail (gmail.readonly) to poll Inbox, Spam, and Promotions headlessly.' }),
+        el(
+          'div',
+          {},
+          el('span', { text: si.setupHint || 'Authorize read-only Gmail (gmail.readonly) to poll Inbox, Spam, and Promotions headlessly.' }),
+          setupFallback
+        ),
         el('button', {
           type: 'button',
           class: 'btn btn-sm btn-primary',
           text: 'Connect Gmail (Read-Only)',
-          onClick: () => startOAuthConnect('gmail_readonly'),
+          onClick: () => startOAuthConnect('gmail_readonly', setupFallback),
         })
       )
     );
@@ -1114,25 +1120,84 @@ function renderSupportInbox(snap) {
   }
 }
 
-async function startOAuthConnect(provider) {
-  const statusEl = $('oauthConnectStatus');
-  if (statusEl) statusEl.textContent = `Starting ${provider} loopback PKCE flow...`;
-  const res = await apiJson('/api/oauth/start', {
-    method: 'POST',
-    body: JSON.stringify({ provider }),
+function renderOAuthFallbackStatus(container, message, authUrl) {
+  if (!container) return;
+  container.textContent = '';
+  container.classList.remove('hidden');
+  container.appendChild(document.createTextNode(`${message} `));
+  const link = el('a', {
+    class: 'quick-link',
+    href: authUrl,
+    target: '_blank',
+    rel: 'noopener noreferrer',
+    text: 'Open Google Consent ->',
   });
-  if (!res.ok || !res.authUrl) {
-    const errText = res.error || 'Could not start OAuth flow.';
+  container.appendChild(link);
+}
+
+async function startOAuthConnect(provider, extraStatusEl = null) {
+  const statusEl = $('oauthConnectStatus');
+  let popup = null;
+  try {
+    popup = window.open('about:blank', '_blank');
+    if (popup) popup.opener = null;
+  } catch {
+    popup = null;
+  }
+
+  if (statusEl) statusEl.textContent = `Starting ${provider} loopback PKCE flow...`;
+  if (extraStatusEl) {
+    extraStatusEl.classList.remove('hidden');
+    extraStatusEl.textContent = `Starting ${provider} loopback PKCE flow...`;
+  }
+
+  let res;
+  try {
+    res = await apiJson('/api/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({ provider }),
+    });
+  } catch (err) {
+    res = { ok: false, error: err?.message || 'Could not start OAuth flow.' };
+  }
+
+  const safeAuthUrl = safeHref(res?.authUrl);
+  if (!res?.ok || !safeAuthUrl) {
+    try {
+      if (popup && !popup.closed) popup.close();
+    } catch {
+      // ignore close errors
+    }
+    const errText = res?.error || 'Could not start OAuth flow.';
     if (statusEl) statusEl.textContent = errText;
+    if (extraStatusEl) {
+      extraStatusEl.classList.remove('hidden');
+      extraStatusEl.textContent = errText;
+    }
     showToast(errText, true);
     return;
   }
-  const modeLabel = res.mode === 'local_pkce' ? 'Direct Local PKCE' : 'Stateless boobyte.com/pulse/oauth Broker';
-  if (statusEl) {
-    statusEl.textContent = `Opened ${res.label} (${modeLabel}, scope: ${res.scope}). Complete consent in the new tab; tokens save straight to your local vault.`;
+
+  let openedPopup = false;
+  if (popup && !popup.closed) {
+    try {
+      popup.location.href = safeAuthUrl;
+      openedPopup = true;
+    } catch {
+      try { popup.close(); } catch { /* ignore */ }
+    }
   }
-  window.open(res.authUrl, '_blank', 'noopener,noreferrer');
-  showToast(`Opened ${res.label} OAuth flow.`);
+
+  const modeLabel = res.mode === 'local_pkce' ? 'Direct Local PKCE' : 'Stateless boobyte.com/pulse/oauth Broker';
+  const msg = openedPopup
+    ? `Opened ${res.label} (${modeLabel}, scope: ${res.scope}). Complete consent in the new tab, or click here:`
+    : `Popup blocked for ${res.label} (${modeLabel}). Click to continue consent:`;
+
+  renderOAuthFallbackStatus(statusEl, msg, safeAuthUrl);
+  if (extraStatusEl && extraStatusEl !== statusEl) {
+    renderOAuthFallbackStatus(extraStatusEl, msg, safeAuthUrl);
+  }
+  showToast(openedPopup ? `Opened ${res.label} OAuth flow.` : `Click "Open Google Consent ->" to continue ${res.label} OAuth.`);
 }
 
 function renderInbox(snap) {
