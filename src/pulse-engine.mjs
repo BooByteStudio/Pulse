@@ -344,24 +344,28 @@ export async function collectSnapshot({
     quickLinks.push({ label: 'X Notifications', url: 'https://x.com/notifications' });
   }
 
-  const ytHeldItems = (youtube.heldComments || []).map((hc) => ({
-    uid: `yt_held:${hc.id}`,
-    id: hc.id,
-    source: 'youtube_held',
-    sourceLabel: 'YouTube Held',
-    priority: 'P1',
-    priorityLabel: 'P1 High-Touch',
-    category: 'YouTube Moderation',
-    folder: 'HELD',
-    unread: true,
-    from: hc.author || 'Viewer',
-    subject: `Held comment on ${hc.postTitle || 'YouTube Video'}`,
-    snippet: String(hc.text || '').slice(0, 220),
-    receivedAt: hc.createdAt || '',
-    url: hc.postUrl || youtube.heldUrl || 'https://studio.youtube.com',
-  }));
+  const ytHeldItems = (youtube.heldComments || []).map((hc) => {
+    const text = String(hc.text || '');
+    const isP0Escalation = /\b(?:vulnerability|cve-\d{4}-\d+|exploit|dmca|lawsuit|attorney|lawyer|data\s+breach|key\s+leak)\b/i.test(text);
+    return {
+      uid: `yt_held:${hc.id}`,
+      id: hc.id,
+      source: 'youtube_held',
+      sourceLabel: 'YouTube Held',
+      priority: isP0Escalation ? 'P0' : 'P1',
+      priorityLabel: isP0Escalation ? 'P0 Red-Zone' : 'P1 High-Touch',
+      category: isP0Escalation ? 'Security / Legal Claim' : 'YouTube Moderation',
+      folder: 'HELD',
+      unread: true,
+      from: hc.author || 'Viewer',
+      subject: `Held comment on ${hc.postTitle || 'YouTube Video'}`,
+      snippet: text.slice(0, 220),
+      receivedAt: hc.createdAt || '',
+      url: hc.postUrl || youtube.heldUrl || 'https://studio.youtube.com',
+    };
+  });
 
-  const priorityOrder = { P0: 0, P1: 1, P2: 2 };
+  const priorityOrder = { P0: 0, P1: 1, P2: 2, NOISE: 3 };
   const supportItems = [...(gmail.items || []), ...ytHeldItems].sort((a, b) => {
     const pa = priorityOrder[a.priority] ?? 9;
     const pb = priorityOrder[b.priority] ?? 9;
@@ -382,6 +386,7 @@ export async function collectSnapshot({
       p0: supportItems.filter((i) => i.priority === 'P0').length,
       p1: supportItems.filter((i) => i.priority === 'P1').length,
       p2: supportItems.filter((i) => i.priority === 'P2').length,
+      noise: supportItems.filter((i) => i.priority === 'NOISE').length,
       gmailTotal: (gmail.items || []).length,
       youtubeHeld: ytHeldItems.length,
       spam: supportItems.filter((i) => i.folder === 'SPAM').length,

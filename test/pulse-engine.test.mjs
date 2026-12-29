@@ -10,6 +10,13 @@ import { fileURLToPath } from 'node:url';
 
 import { createConfigStore, sanitizeConfig } from '../src/config-store.mjs';
 import { buildDemoSnapshot } from '../src/demo-data.mjs';
+import {
+  OFFICIAL_BRAND_SLOGAN,
+  buildDemoDrafts,
+  createDraftStore,
+  exportDraftAsReadyPack,
+  lintDraft,
+} from '../src/drafts.mjs';
 import { httpRequest } from '../src/http-client.mjs';
 import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
 import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
@@ -1279,6 +1286,225 @@ test('server supports GET /api/inbox, POST /api/refresh, and strict loopback OAu
     assert.equal(brokerStart.status, 200);
     assert.equal(brokerStart.json.mode, 'stateless_broker');
     assert.match(brokerStart.json.authUrl, /^https:\/\/boobyte\.com\/pulse\/oauth\/youtube\/start\?/);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('classifySupportEmail matches BOOBYTE-SUPPORT-TEMPLATES.md 1:1 across P0, P1, P2, NOISE, and mandatory escalation overrides', () => {
+  // P0 Red-Zone: Azure Artifact Signing, D&B/TruePic, Stripe Disputes, DMCA, Security CVE, Escalation Override
+  assert.equal(classifySupportEmail({ from: 'noreply@microsoft.com', subject: 'Azure Artifact Signing Trusted Signing verification' }).priority, 'P0');
+  assert.equal(classifySupportEmail({ from: 'research@iresearch.dnb.com', subject: 'Case #11477212 TruePic D-U-N-S', labelIds: ['SPAM'] }).priority, 'P0');
+  assert.equal(classifySupportEmail({ from: 'notifications@stripe.com', subject: 'Dispute opened on charge' }).priority, 'P0');
+  assert.equal(classifySupportEmail({ from: 'legal@example.org', subject: 'DMCA Takedown Notice for 1090840' }).priority, 'P0');
+  assert.equal(classifySupportEmail({ from: 'researcher@sec.example', subject: 'Responsible disclosure CVE-2026-9999 SSRF' }).priority, 'P0');
+  // Escalation override promotes P2 lost-key email immediately to P0 when refund or lawyer is mentioned
+  assert.equal(classifySupportEmail({ from: 'buyer@example.org', to: 'support@boobyte.com', subject: 'Lost key and want a refund or I will call my lawyer' }).priority, 'P0');
+  // Compromise claim without SmartScreen context -> P0, whereas SmartScreen false positive question -> P2
+  assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'Your binary installed a trojan on my server' }).priority, 'P0');
+  assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'Windows SmartScreen says unrecognized app, is this a trojan false positive? Where is SHA256?' }).priority, 'P2');
+
+  // P1 High-Touch: MajorGeeks, Console.dev, AlternativeTo, Founding Builders, First Paying Customer, Human winget-pkgs
+  assert.equal(classifySupportEmail({ from: 'jon@majorgeeks.com', subject: 'Checking BooByte Pulse build' }).priority, 'P1');
+  assert.equal(classifySupportEmail({ from: 'hello@console.dev', subject: 'Quick question on BooByte Vox' }).priority, 'P1');
+  assert.equal(classifySupportEmail({ from: 'team@alternativeto.net', subject: 'Listing approved' }).priority, 'P1');
+  assert.equal(classifySupportEmail({ from: 'hello@agentseal.org', subject: 'VibeHub Founding Builder spotlight' }).priority, 'P1');
+  assert.equal(classifySupportEmail({ from: 'customer@example.org', subject: 'My JOAT-PRO-XXXX key worked great!' }).priority, 'P1');
+  assert.equal(classifySupportEmail({ from: 'reviewer@github.com', subject: 'Comment on microsoft/winget-pkgs #518987' }).priority, 'P1');
+
+  // NOISE: automated msftbot policy reminders and cold SEO backlink pitches
+  assert.equal(classifySupportEmail({ from: 'microsoft-github-policy-service[bot]@users.noreply.github.com', subject: 'winget-pkgs #518987 automated check' }).priority, 'NOISE');
+  assert.equal(classifySupportEmail({ from: 'sales@agency.example', subject: 'Guest post and backlink exchange to rank #1 on Google' }).priority, 'NOISE');
+
+  // P2 Green-Zone: LAN firewall, Govee LAN, Vox Whisper, Self-serve key lookup
+  assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'Cannot connect phone on port 8490 firewall help' }).priority, 'P2');
+  assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'Govee LAN Control UDP 4002 not showing in FireFly' }).priority, 'P2');
+  assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'Vox ggml-base Whisper hotkey conflict' }).priority, 'P2');
+  assert.equal(classifySupportEmail({ from: 'user@example.org', to: 'support@boobyte.com', subject: 'Lost key, how do I resend key from billing portal?' }).priority, 'P2');
+});
+
+test('Draft Queue store handles atomic CRUD, hygiene linting, Ready Pack captions.json export, and Demo Mode', () => {
+  const dir = makeTempDir();
+  try {
+    const draftsPath = path.join(dir, 'drafts.json');
+    const ds = createDraftStore(draftsPath);
+
+    // 1. Hygiene linter catches em/en dashes, X > 280, YT Shorts > 100, raw < >, and misquoted slogan
+    const badLint = lintDraft({
+      title: 'Speed Test <10ms \u2014 Launch',
+      shortTitle: 'A'.repeat(105),
+      platforms: ['youtube', 'youtube_shorts', 'x'],
+      caption: 'BooByte: programming, apps, tech news that is scary good!',
+      xText: 'X'.repeat(285),
+    });
+    assert.equal(badLint.ok, false);
+    assert.equal(badLint.errors.some((e) => /Em dash or en dash/i.test(e)), true);
+    assert.equal(badLint.errors.some((e) => /285\/280/.test(e)), true);
+    assert.equal(badLint.errors.some((e) => /105\/100/.test(e)), true);
+    assert.equal(badLint.errors.some((e) => /angle brackets/i.test(e)), true);
+    assert.equal(badLint.warnings.some((w) => /Brand slogan mismatch/i.test(w)), true);
+
+    // 2. Clean draft passes linter and persists atomically to drafts.json
+    const created = ds.createDraft({
+      title: 'BooByte Pulse Local Draft Queue Launch',
+      shortTitle: 'Local-First Post Scheduler in BooByte Pulse #Shorts',
+      productTag: 'BooByte Pulse',
+      platforms: ['youtube', 'youtube_shorts', 'tiktok', 'instagram_reels', 'facebook_page', 'x'],
+      hookVariant: 'B',
+      caption: `Plan cross-platform releases locally on 127.0.0.1.\n\n${OFFICIAL_BRAND_SLOGAN}`,
+      xText: 'Plan cross-platform launches locally on 127.0.0.1 with 0 cloud fees: https://boobyte.com/pulse #OpenSource',
+      tags: ['BooByte', 'BooBytePulse', 'OpenSource'],
+      scheduledFor: '2026-12-30T14:00',
+      status: 'scheduled',
+      packPath: 'C:\\BooByte\\Publish\\16-pulse-v11',
+    });
+    assert.equal(created.lint.ok, true);
+    assert.equal(created.lint.hasExactSlogan, true);
+    assert.equal(fs.existsSync(draftsPath), true);
+
+    const listed = ds.listDrafts();
+    assert.equal(listed.counts.total, 1);
+    assert.equal(listed.counts.byStatus.scheduled, 1);
+
+    // 3. Update & Ready Pack captions.json export
+    const updated = ds.updateDraft(created.draft.id, { status: 'published', hookVariant: 'C' });
+    assert.equal(updated.draft.status, 'published');
+    assert.equal(updated.draft.hookVariant, 'C');
+
+    const pack = exportDraftAsReadyPack(updated.draft);
+    assert.equal(pack.slug, 'boobyte-pulse-local-draft-queue-launch');
+    assert.equal(pack.youtube.categoryId, '28');
+    assert.ok(pack.youtube_shorts.title.length <= 100);
+    assert.ok(pack.x.text.length <= 280);
+    assert.ok(Array.isArray(pack.tiktok.hashtags));
+    assert.ok(typeof pack.instagram_reels.caption === 'string');
+    assert.ok(typeof pack.facebook_page.message === 'string');
+
+    // 4. Delete & 404 on missing ID
+    const del = ds.deleteDraft(created.draft.id);
+    assert.equal(del.deleted, true);
+    assert.equal(ds.listDrafts().counts.total, 0);
+    assert.throws(() => ds.deleteDraft('draft-nonexistent'), /Draft not found/);
+
+    // 5. Demo drafts are realistic and pass hygiene linter
+    const demo = buildDemoDrafts();
+    assert.ok(demo.drafts.length >= 3);
+    assert.equal(demo.drafts.every((d) => d.lint.ok), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('server supports /api/drafts REST CRUD, export, CSRF guard, and Demo Mode preview', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    collectFn: async () => ({ ...buildDemoSnapshot('1.0.0'), demoMode: false }),
+  });
+  const info = await app.listen();
+  const mutHeaders = {
+    Host: `127.0.0.1:${info.port}`,
+    'Content-Type': 'application/json',
+    'X-Pulse-Request': '1',
+  };
+
+  try {
+    // Live GET /api/drafts starts empty
+    const initList = await rawHttp({ port: info.port, reqPath: '/api/drafts', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(initList.status, 200);
+    assert.equal(initList.json.drafts.length, 0);
+
+    // POST without CSRF header blocked
+    const noCsrf = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/drafts',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Blocked' }),
+    });
+    assert.equal(noCsrf.status, 403);
+
+    // POST creates draft
+    const created = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/drafts',
+      headers: mutHeaders,
+      body: JSON.stringify({
+        title: 'Wave 2 Launch Clip',
+        productTag: 'Pulse',
+        hookVariant: 'A',
+        status: 'rendered',
+        platforms: ['youtube', 'x'],
+        caption: 'Local-first draft queue demo.',
+        xText: 'Local-first draft queue demo on 127.0.0.1.',
+      }),
+    });
+    assert.equal(created.status, 201);
+    const id = created.json.draft.id;
+    assert.ok(id);
+
+    // PUT updates draft
+    const patched = await rawHttp({
+      port: info.port,
+      method: 'PUT',
+      reqPath: `/api/drafts/${id}`,
+      headers: mutHeaders,
+      body: JSON.stringify({ status: 'scheduled', scheduledFor: '2026-12-30T15:00' }),
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.json.draft.status, 'scheduled');
+
+    // GET export returns BooByte Publish captions.json structure
+    const exp = await rawHttp({ port: info.port, reqPath: `/api/drafts/${id}/export`, headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(exp.status, 200);
+    assert.equal(exp.json.filename, 'captions.json');
+    assert.equal(exp.json.pack.title, 'Wave 2 Launch Clip');
+
+    // DELETE removes draft
+    const deleted = await rawHttp({
+      port: info.port,
+      method: 'DELETE',
+      reqPath: `/api/drafts/${id}`,
+      headers: mutHeaders,
+      body: '{}',
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.json.deleted, true);
+
+    // Demo Mode returns sample drafts, allows export, and blocks mutating disk
+    await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/demo',
+      headers: mutHeaders,
+      body: JSON.stringify({ enabled: true }),
+    });
+    const demoList = await rawHttp({ port: info.port, reqPath: '/api/drafts', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(demoList.status, 200);
+    assert.equal(demoList.json.demoMode, true);
+    assert.ok(demoList.json.drafts.length >= 3);
+
+    const demoExport = await rawHttp({
+      port: info.port,
+      reqPath: `/api/drafts/${demoList.json.drafts[0].id}/export`,
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(demoExport.status, 200);
+    assert.ok(demoExport.json.pack.youtube.title);
+
+    const demoWrite = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/drafts',
+      headers: mutHeaders,
+      body: JSON.stringify({ title: 'Should not write in demo' }),
+    });
+    assert.equal(demoWrite.status, 400);
   } finally {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });

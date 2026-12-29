@@ -344,6 +344,7 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
   const vaultPath = path.join(rootDir, 'credentials.vault.json');
   const keyPath = path.join(rootDir, '.vault.key');
   const statePath = path.join(rootDir, 'state.json');
+  const draftsPath = path.join(rootDir, 'drafts.json');
   const githubCachePath = path.join(rootDir, 'github-cache.json');
   const snapshotCachePath = path.join(rootDir, 'snapshot-cache.json');
 
@@ -496,6 +497,7 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
     vaultPath,
     keyPath,
     statePath,
+    draftsPath,
     githubCachePath,
     snapshotCachePath,
     loadConfig,

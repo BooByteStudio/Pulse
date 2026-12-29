@@ -33,6 +33,17 @@ const ACCENT_THEMES = {
   gold: { primary: '#FFB020', soft: 'rgba(255, 176, 32, 0.15)', border: 'rgba(255, 176, 32, 0.48)', secondary: '#00E5FF' },
 };
 
+const DRAFT_STATUS_ORDER = ['idea', 'scripted', 'filmed', 'rendered', 'scheduled', 'published'];
+const DRAFT_PLATFORM_LABELS = {
+  youtube: 'YT 16:9',
+  youtube_shorts: 'SHORTS',
+  tiktok: 'TIKTOK',
+  instagram_reels: 'IG',
+  facebook_page: 'FB',
+  x: 'X',
+};
+const OFFICIAL_SLOGAN = "BooByte: programming, apps, tech news, and reviews that's scary good!";
+
 const state = {
   snapshot: null,
   config: null,
@@ -42,6 +53,10 @@ const state = {
   commentFilter: 'all',
   inboxTab: 'comments',
   supportFilter: 'all',
+  draftFilter: 'all',
+  drafts: [],
+  draftCounts: { total: 0, scheduledUpcoming: 0, byStatus: {} },
+  editingDraftId: null,
   hideOwner: true,
   onboardingDismissed: false,
   flex: {
@@ -682,31 +697,294 @@ function renderFunnel(snap) {
 }
 
 function updateInboxTabUi(snap) {
-  const isSupport = state.inboxTab === 'support';
+  const tab = state.inboxTab;
   const si = snap?.supportInbox || {};
   const counts = si.counts || {};
   const p0 = Number(counts.p0 || 0);
   const totalSupport = Number(counts.total || 0);
+  const totalDrafts = Number(state.draftCounts?.total || state.drafts.length || 0);
 
-  $('btnTabComments').classList.toggle('active', !isSupport);
-  $('btnTabComments').setAttribute('aria-selected', String(!isSupport));
-  $('btnTabSupport').classList.toggle('active', isSupport);
-  $('btnTabSupport').setAttribute('aria-selected', String(isSupport));
+  $('btnTabComments').classList.toggle('active', tab === 'comments');
+  $('btnTabComments').setAttribute('aria-selected', String(tab === 'comments'));
+  $('btnTabSupport').classList.toggle('active', tab === 'support');
+  $('btnTabSupport').setAttribute('aria-selected', String(tab === 'support'));
+  $('btnTabDrafts').classList.toggle('active', tab === 'drafts');
+  $('btnTabDrafts').setAttribute('aria-selected', String(tab === 'drafts'));
+
   $('btnTabSupport').textContent = p0 > 0
     ? `Support Inbox (${p0} P0 | ${totalSupport})`
     : totalSupport > 0
       ? `Support Inbox (${totalSupport})`
       : 'Support Inbox';
+  $('btnTabDrafts').textContent = totalDrafts > 0 ? `Draft Queue (${totalDrafts})` : 'Draft Queue';
 
-  $('commentInboxView').classList.toggle('hidden', isSupport);
-  $('supportInboxView').classList.toggle('hidden', !isSupport);
+  $('commentInboxView').classList.toggle('hidden', tab !== 'comments');
+  $('supportInboxView').classList.toggle('hidden', tab !== 'support');
+  $('draftQueueView').classList.toggle('hidden', tab !== 'drafts');
 
-  if (isSupport) {
+  if (tab === 'support') {
     $('inboxPanelTitle').textContent = 'Headless Support Inbox';
     $('inboxPanelDesc').textContent = 'Strictly read-only Gmail priority triage (Inbox, Spam, Promotions) + YouTube held-for-review comments';
+  } else if (tab === 'drafts') {
+    $('inboxPanelTitle').textContent = 'Local Draft Queue & Post Scheduler';
+    $('inboxPanelDesc').textContent = 'Plan Hook A/B/C drafts on local disk (drafts.json) with live X/Shorts limits, hygiene linter, and 1-click captions.json export';
   } else {
     $('inboxPanelTitle').textContent = 'Unified Comment Inbox';
     $('inboxPanelDesc').textContent = 'Outside comments across connected official APIs with 1-click replies';
+  }
+}
+
+function getDraftFormValues() {
+  const platforms = [...document.querySelectorAll('input[name="draftPlatform"]:checked')].map((n) => n.value);
+  return {
+    title: $('draftTitle').value.trim(),
+    shortTitle: $('draftShortTitle').value.trim(),
+    productTag: $('draftProductTag').value.trim() || 'General',
+    hookVariant: $('draftHookVariant').value || 'A',
+    status: $('draftStatus').value || 'idea',
+    scheduledFor: $('draftScheduledFor').value.trim(),
+    platforms,
+    caption: $('draftCaption').value.trim(),
+    xText: $('draftXText').value.trim(),
+    tags: parseCsvList($('draftTags').value),
+    packPath: $('draftPackPath').value.trim(),
+  };
+}
+
+function updateDraftEditorLint() {
+  const v = getDraftFormValues();
+  const shortEff = v.shortTitle || v.title;
+  const xEff = v.xText || v.caption || v.title;
+  const combined = `${v.title}\n${v.shortTitle}\n${v.caption}\n${v.xText}`;
+
+  const titleCountEl = $('draftTitleCount');
+  titleCountEl.textContent = `${v.title.length}/100`;
+  titleCountEl.classList.toggle('draft-char-over', v.title.length > 100);
+
+  const shortCountEl = $('draftShortCount');
+  shortCountEl.textContent = `${shortEff.length}/100`;
+  shortCountEl.classList.toggle('draft-char-over', v.platforms.includes('youtube_shorts') && shortEff.length > 100);
+
+  const xCountEl = $('draftXCount');
+  xCountEl.textContent = `${xEff.length}/280`;
+  xCountEl.classList.toggle('draft-char-over', v.platforms.includes('x') && xEff.length > 280);
+
+  const bar = $('draftLintBar');
+  bar.textContent = '';
+
+  const hasDash = /[\u2013\u2014]/.test(combined);
+  const hasAngles = (v.platforms.includes('youtube') || v.platforms.includes('youtube_shorts')) && /[<>]/.test(`${v.title}\n${v.shortTitle}\n${v.caption}`);
+  const xOver = v.platforms.includes('x') && xEff.length > 280;
+  const shortsOver = v.platforms.includes('youtube_shorts') && shortEff.length > 100;
+  const mentionsSlogan = /scary\s+good|boobyte:\s*programming/i.test(combined);
+  const exactSlogan = combined.includes(OFFICIAL_SLOGAN);
+
+  bar.appendChild(el('span', { class: hasDash ? 'pill pill-red' : 'pill pill-green', text: hasDash ? 'FAIL: Em/En Dash Found' : '0 Em/En Dashes' }));
+  bar.appendChild(el('span', { class: xOver ? 'pill pill-red' : 'pill pill-green', text: `X ${xEff.length}/280` }));
+  bar.appendChild(el('span', { class: shortsOver ? 'pill pill-red' : 'pill pill-green', text: `Shorts ${shortEff.length}/100` }));
+  if (hasAngles) {
+    bar.appendChild(el('span', { class: 'pill pill-red', text: 'FAIL: Raw < or > Breaks YT API' }));
+  }
+  if (exactSlogan) {
+    bar.appendChild(el('span', { class: 'pill pill-cyan', text: 'Verbatim Slogan OK' }));
+  } else if (mentionsSlogan) {
+    bar.appendChild(el('span', { class: 'pill pill-p1', text: 'Check Exact Brand Slogan' }));
+  }
+}
+
+function openDraftEditor(draft = null) {
+  state.editingDraftId = draft ? draft.id : null;
+  $('draftEditorTitle').textContent = draft ? `Edit Draft (${draft.productTag || 'General'})` : 'New Local Draft';
+  $('draftTitle').value = draft?.title || '';
+  $('draftShortTitle').value = draft?.shortTitle || '';
+  $('draftProductTag').value = draft?.productTag || '';
+  $('draftHookVariant').value = draft?.hookVariant || 'A';
+  $('draftStatus').value = draft?.status || 'idea';
+  $('draftScheduledFor').value = draft?.scheduledFor ? String(draft.scheduledFor).slice(0, 16) : '';
+  $('draftCaption').value = draft?.caption || '';
+  $('draftXText').value = draft?.xText || '';
+  $('draftTags').value = Array.isArray(draft?.tags) ? draft.tags.join(', ') : '';
+  $('draftPackPath').value = draft?.packPath || '';
+
+  const activePlats = new Set(Array.isArray(draft?.platforms) ? draft.platforms : ['youtube', 'youtube_shorts', 'tiktok', 'instagram_reels', 'facebook_page', 'x']);
+  for (const box of document.querySelectorAll('input[name="draftPlatform"]')) {
+    box.checked = activePlats.has(box.value);
+  }
+  $('btnSaveDraft').disabled = Boolean(state.demoMode);
+  $('draftEditorHint').textContent = state.demoMode
+    ? 'Demo Mode: previewing editor & linter. Exit Demo Mode to save drafts to local drafts.json.'
+    : 'Saved strictly on local disk (drafts.json, zero cloud sync).';
+  $('draftForm').classList.remove('hidden');
+  updateDraftEditorLint();
+}
+
+async function loadDrafts() {
+  const res = await apiJson('/api/drafts');
+  if (res.ok) {
+    state.drafts = Array.isArray(res.drafts) ? res.drafts : [];
+    state.draftCounts = res.counts || { total: state.drafts.length, scheduledUpcoming: 0, byStatus: {} };
+    renderDraftQueue();
+    if (state.snapshot) updateInboxTabUi(state.snapshot);
+  }
+}
+
+async function exportDraftPack(draft) {
+  const res = await apiJson(`/api/drafts/${encodeURIComponent(draft.id)}/export`);
+  if (!res.ok || !res.pack) {
+    showToast(res.error || 'Could not export Ready Pack JSON.', true);
+    return;
+  }
+  const jsonText = JSON.stringify(res.pack, null, 2) + '\n';
+  const blob = new Blob([jsonText], { type: 'application/json' });
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = `${res.pack.slug || 'draft'}-captions.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(jsonText).catch(() => {});
+  }
+  showToast(`Exported Ready Pack captions.json for "${draft.title.slice(0, 36)}".`);
+}
+
+function renderDraftQueue() {
+  const filtersEl = $('draftFilters');
+  const listEl = $('draftQueueList');
+  const meta = $('inboxMeta');
+  if (!filtersEl || !listEl) return;
+  filtersEl.textContent = '';
+  listEl.textContent = '';
+
+  const counts = state.draftCounts?.byStatus || {};
+  if (state.inboxTab === 'drafts') {
+    meta.textContent = '';
+    if (Number(state.draftCounts?.scheduledUpcoming || 0) > 0) {
+      meta.appendChild(el('span', { class: 'pill pill-cyan mono', text: `${state.draftCounts.scheduledUpcoming} Scheduled` }));
+    }
+    meta.appendChild(el('span', { class: 'pill mono', text: `${state.drafts.length} Local Drafts` }));
+  }
+
+  const filterSpecs = [
+    ['all', 'All', state.drafts.length],
+    ...DRAFT_STATUS_ORDER.map((st) => [st, st.charAt(0).toUpperCase() + st.slice(1), Number(counts[st] || 0)]),
+  ];
+  for (const [key, label, cnt] of filterSpecs) {
+    filtersEl.appendChild(
+      el('button', {
+        type: 'button',
+        class: `filter-pill${state.draftFilter === key ? ' active' : ''}`,
+        text: `${label} (${cnt})`,
+        onClick: () => {
+          state.draftFilter = key;
+          renderDraftQueue();
+        },
+      })
+    );
+  }
+
+  const visible = state.draftFilter === 'all'
+    ? state.drafts
+    : state.drafts.filter((d) => d.status === state.draftFilter);
+
+  if (visible.length === 0) {
+    listEl.appendChild(
+      el('div', {
+        class: 'empty-state',
+        text: state.drafts.length === 0
+          ? 'No local drafts yet. Click "+ New Draft" to queue your next cross-platform release with live character counters and captions.json export.'
+          : 'No drafts match this pipeline status filter.',
+      })
+    );
+    return;
+  }
+
+  for (const d of visible) {
+    const lint = d.lint || { ok: true, errors: [], warnings: [], counts: { xLen: 0, shortTitleLen: 0 } };
+    const statusPillCls =
+      d.status === 'published' ? 'pill pill-green' : d.status === 'scheduled' ? 'pill pill-cyan' : d.status === 'rendered' ? 'pill pill-p1' : 'pill';
+    const nextIdx = DRAFT_STATUS_ORDER.indexOf(d.status) + 1;
+    const nextStatus = nextIdx > 0 && nextIdx < DRAFT_STATUS_ORDER.length ? DRAFT_STATUS_ORDER[nextIdx] : '';
+
+    const schedText = d.scheduledFor
+      ? new Date(d.scheduledFor).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+      : 'Unscheduled';
+
+    const card = el(
+      'div',
+      { class: `draft-card status-${d.status}` },
+      el(
+        'div',
+        { class: 'comment-head' },
+        el(
+          'div',
+          { class: 'comment-author-wrap' },
+          el('span', { class: statusPillCls, text: String(d.status || 'idea').toUpperCase() }),
+          el('span', { class: 'pill mono', text: `HOOK ${d.hookVariant || 'A'}` }),
+          d.productTag ? el('span', { class: 'pill', text: d.productTag }) : null,
+          el('span', {
+            class: lint.ok ? 'pill pill-green' : 'pill pill-red',
+            text: lint.ok ? `HYGIENE OK | X ${lint.counts?.xLen ?? 0}/280` : `${lint.errors.length} LINT ISSUE${lint.errors.length === 1 ? '' : 'S'}`,
+          })
+        ),
+        el('span', { class: 'comment-time mono', text: schedText })
+      ),
+      el('div', { class: 'comment-author', text: d.title }),
+      d.caption ? el('div', { class: 'comment-text', text: d.caption.slice(0, 220) + (d.caption.length > 220 ? '...' : '') }) : null,
+      el(
+        'div',
+        { class: 'os-pills' },
+        ...(d.platforms || []).map((p) => el('span', { class: 'pill mono', text: DRAFT_PLATFORM_LABELS[p] || p })),
+        d.packPath ? el('span', { class: 'pill mono', text: d.packPath }) : null
+      ),
+      !lint.ok
+        ? el('div', { class: 'reply-status is-err', text: lint.errors.join(' | ') })
+        : lint.warnings?.length
+          ? el('div', { class: 'field-hint', text: lint.warnings.join(' | ') })
+          : null,
+      el(
+        'div',
+        { class: 'draft-actions' },
+        el('button', { type: 'button', class: 'btn btn-sm', text: 'Edit', onClick: () => openDraftEditor(d) }),
+        nextStatus && !state.demoMode
+          ? el('button', {
+              type: 'button',
+              class: 'btn btn-sm',
+              text: `Advance -> ${nextStatus}`,
+              onClick: async () => {
+                const res = await apiJson(`/api/drafts/${encodeURIComponent(d.id)}`, {
+                  method: 'PUT',
+                  body: JSON.stringify({ status: nextStatus }),
+                });
+                if (res.ok) {
+                  showToast(`Moved draft to ${nextStatus}.`);
+                  await loadDrafts();
+                } else {
+                  showToast(res.error || 'Could not update draft.', true);
+                }
+              },
+            })
+          : null,
+        el('button', { type: 'button', class: 'btn btn-sm btn-primary', text: 'Export Ready Pack JSON', onClick: () => exportDraftPack(d) }),
+        !state.demoMode
+          ? el('button', {
+              type: 'button',
+              class: 'btn btn-sm btn-danger',
+              text: 'Delete',
+              onClick: async () => {
+                const res = await apiJson(`/api/drafts/${encodeURIComponent(d.id)}`, { method: 'DELETE', body: '{}' });
+                if (res.ok) {
+                  showToast('Local draft deleted.');
+                  await loadDrafts();
+                } else {
+                  showToast(res.error || 'Delete failed.', true);
+                }
+              },
+            })
+          : null
+      )
+    );
+    listEl.appendChild(card);
   }
 }
 
@@ -1752,6 +2030,7 @@ async function setDemoMode(enabled) {
   });
   if (res.ok && res.snapshot) {
     renderAll(res.snapshot);
+    await loadDrafts();
     showToast(enabled ? 'Demo Mode active.' : 'Switched back to your live dashboard.');
   }
 }
@@ -1812,6 +2091,53 @@ function wireEvents() {
     if (state.snapshot) {
       renderInbox(state.snapshot);
       renderSupportInbox(state.snapshot);
+    }
+  });
+  $('btnTabDrafts').addEventListener('click', () => {
+    state.inboxTab = 'drafts';
+    if (state.snapshot) updateInboxTabUi(state.snapshot);
+    renderDraftQueue();
+  });
+
+  $('btnNewDraft').addEventListener('click', () => openDraftEditor(null));
+  $('btnCancelDraft').addEventListener('click', () => {
+    state.editingDraftId = null;
+    $('draftForm').classList.add('hidden');
+  });
+  $('btnInsertSlogan').addEventListener('click', () => {
+    const cur = $('draftCaption').value.trim();
+    if (!cur.includes(OFFICIAL_SLOGAN)) {
+      $('draftCaption').value = cur ? `${cur}\n\n${OFFICIAL_SLOGAN}` : OFFICIAL_SLOGAN;
+      updateDraftEditorLint();
+    }
+  });
+  for (const id of ['draftTitle', 'draftShortTitle', 'draftCaption', 'draftXText']) {
+    $(id).addEventListener('input', () => updateDraftEditorLint());
+  }
+  for (const box of document.querySelectorAll('input[name="draftPlatform"]')) {
+    box.addEventListener('change', () => updateDraftEditorLint());
+  }
+  $('draftForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (state.demoMode) {
+      showToast('Exit Demo Mode to save drafts to local disk.', true);
+      return;
+    }
+    const payload = getDraftFormValues();
+    if (!payload.title) {
+      showToast('Draft title is required.', true);
+      return;
+    }
+    const isEdit = Boolean(state.editingDraftId);
+    const url = isEdit ? `/api/drafts/${encodeURIComponent(state.editingDraftId)}` : '/api/drafts';
+    const res = await apiJson(url, { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+    if (res.ok) {
+      state.editingDraftId = null;
+      $('draftForm').classList.add('hidden');
+      showToast(isEdit ? 'Local draft updated.' : 'Local draft saved to drafts.json.');
+      await loadDrafts();
+    } else {
+      showToast(res.error || 'Could not save local draft.', true);
     }
   });
 
@@ -2146,6 +2472,11 @@ function wireEvents() {
     } else if (k === 'f') {
       ev.preventDefault();
       openFlexModal();
+    } else if (k === 'q') {
+      ev.preventDefault();
+      state.inboxTab = 'drafts';
+      if (state.snapshot) updateInboxTabUi(state.snapshot);
+      renderDraftQueue();
     } else if (k === 's') {
       ev.preventDefault();
       openSettingsModal();
@@ -2164,7 +2495,7 @@ async function init() {
     state.credentials = cfgRes.credentials || {};
     state.dataDir = cfgRes.dataDir || '';
   }
-  await loadSnapshot(false);
+  await Promise.all([loadSnapshot(false), loadDrafts()]);
 }
 
 init();

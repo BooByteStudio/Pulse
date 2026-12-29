@@ -4,6 +4,17 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConfigStore } from './config-store.mjs';
+import {
+  DRAFT_HOOK_VARIANTS,
+  DRAFT_LIMITS,
+  DRAFT_PLATFORMS,
+  DRAFT_STATUSES,
+  OFFICIAL_BRAND_SLOGAN,
+  buildDemoDrafts,
+  createDraftStore,
+  exportDraftAsReadyPack,
+  lintDraft,
+} from './drafts.mjs';
 import { createOAuthSessionManager, renderCallbackHtml } from './oauth-broker.mjs';
 import {
   PULSE_VERSION,
@@ -86,6 +97,7 @@ export function createPulseServer({
   });
 
   let activePort = port;
+  const draftStore = createDraftStore(store.draftsPath);
   const oauth = createOAuthSessionManager({
     store,
     getCallbackUrl: () => `http://127.0.0.1:${activePort}/oauth/callback`,
@@ -256,6 +268,67 @@ export function createPulseServer({
           supportInbox,
           comments: Array.isArray(snap.comments) ? snap.comments : [],
         });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/drafts') {
+        const isDemo = cache.isDemoMode();
+        const data = isDemo ? buildDemoDrafts() : draftStore.listDrafts();
+        return sendJson(res, {
+          ok: true,
+          demoMode: isDemo,
+          draftsPath: store.draftsPath,
+          statuses: DRAFT_STATUSES,
+          platforms: DRAFT_PLATFORMS,
+          hookVariants: DRAFT_HOOK_VARIANTS,
+          limits: DRAFT_LIMITS,
+          officialSlogan: OFFICIAL_BRAND_SLOGAN,
+          counts: data.counts,
+          drafts: data.drafts,
+        });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/drafts') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        if (cache.isDemoMode()) {
+          return sendJson(res, { ok: false, error: 'Switch out of Demo Mode to save drafts to your local disk.' }, 400);
+        }
+        const created = draftStore.createDraft(body);
+        return sendJson(res, { ok: true, ...created }, 201);
+      }
+
+      const draftExportMatch = url.pathname.match(/^\/api\/drafts\/([A-Za-z0-9_-]{3,80})\/export$/);
+      if (method === 'GET' && draftExportMatch) {
+        const draftId = draftExportMatch[1];
+        const draft = cache.isDemoMode()
+          ? buildDemoDrafts().drafts.find((d) => d.id === draftId) || null
+          : draftStore.getDraftById(draftId);
+        if (!draft) return sendJson(res, { ok: false, error: 'Draft not found.' }, 404);
+        const pack = exportDraftAsReadyPack(draft);
+        return sendJson(res, {
+          ok: true,
+          filename: 'captions.json',
+          lint: lintDraft(draft),
+          pack,
+        });
+      }
+
+      const draftItemMatch = url.pathname.match(/^\/api\/drafts\/([A-Za-z0-9_-]{3,80})$/);
+      if (draftItemMatch && (method === 'PUT' || method === 'DELETE')) {
+        const draftId = draftItemMatch[1];
+        if (cache.isDemoMode()) {
+          return sendJson(res, { ok: false, error: 'Switch out of Demo Mode to modify local drafts.' }, 400);
+        }
+        if (method === 'DELETE') {
+          const out = draftStore.deleteDraft(draftId);
+          return sendJson(res, { ok: true, ...out });
+        }
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        const updated = draftStore.updateDraft(draftId, body);
+        return sendJson(res, { ok: true, ...updated });
       }
 
       if (method === 'POST' && url.pathname === '/api/oauth/start') {

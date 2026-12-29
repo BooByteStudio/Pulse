@@ -12,29 +12,107 @@ export const PRIORITY_GMAIL_QUERY = [
   'from:iresearch.dnb.com',
   'truepic',
   'from:microsoft.com',
+  '"artifact signing"',
+  '"trusted signing"',
+  'wdsi',
+  'from:mercury.com',
   'from:majorgeeks.com',
   'from:console.dev',
+  'from:alternativeto.net',
   'from:stripe.com',
   'from:resend.com',
   'from:npmjs.com',
   'from:youtube.com',
   'to:support@boobyte.com',
+  'to:licenses@boobyte.com',
+  'dmca',
   '"founding builder"',
   'vibehub',
 ].join(' OR ');
 
+// 1:1 parity with BOOBYTE-SUPPORT-TEMPLATES.md Section 1 (P0 -> P1 -> NOISE -> P2).
+const P0_ESCALATION_OVERRIDE_RE =
+  /\b(?:lawyer|attorney|lawsuit|suing|chargeback|dispute|ftc|gdpr|dmca|scam|refund|credit\s+card|stolen|data\s+breach|hacked|irs)\b|\b(?:bank)\b(?=.*(?:charge|freeze|fraud|dispute|hold|unauthorized))/i;
+
+const P0_COMPROMISE_RE = /\b(?:malware|trojan)\b/i;
+const P2_SMARTSCREEN_CONTEXT_RE = /(?:smartscreen|windows\s+protected\s+your\s+pc|false\s+positive|unrecognized\s+app|unsigned)/i;
+
 const P0_RULES = [
-  { tag: 'D&B / TruePic', re: /(?:dnb\.com|iresearch\.dnb\.com|dun\s*&\s*bradstreet|d-u-n-s|duns\b|truepic)/i },
-  { tag: 'Microsoft Store', re: /(?:microsoft\.com|microsoftstore|storedeveloper|partner\s*center|wdsi|smartscreen|azure\.com)/i },
-  { tag: 'Stripe / Banking', re: /(?:stripe\.com|mercury\.com|chargeback|dispute|payout|tax\s*form|w-9|ein\b)/i },
-  { tag: 'Legal / Security', re: /(?:dmca|copyright\s*office|takedown|subpoena|account\s*suspended|security\s*alert|unauthorized\s*login)/i },
+  {
+    tag: 'D&B / TruePic',
+    re: /(?:@dnb\.com|dnb\.com|iresearch\.dnb\.com|dun\s*&\s*bradstreet|truepic|11477212|dfc-773071|\bd-u-n-s\b|\bduns\b)/i,
+  },
+  {
+    tag: 'Microsoft Store / Signing',
+    re: /(?:@microsoft\.com|microsoft\.com|storedeveloper\.microsoft\.com|microsoftstore|partner\s*center|artifact\s+signing|trusted\s+signing|\bwdsi\b|windows\s+defender\s+security\s+intelligence|mandatory\s+due\s+diligence|domain\s+ownership|code\s+signing|azure\.com)/i,
+  },
+  {
+    tag: 'Google Play / Mercury / KYC',
+    re: /(?:play-console|google\s+play|payments\.google\.com|@mercury\.com|mercury\.com|\bkyc\b|identity\s+verification|beneficial\s+owner|payout\s+paused|account\s+hold)/i,
+  },
+  {
+    tag: 'Stripe / Billing Alert',
+    re: /(?:early\s+fraud\s+warning|payout\s+failed|account\s+restricted|\bdispute\b|\bchargeback\b|\brefund\b|\bradar\b(?=.*(?:stripe|fraud|block)))/i,
+  },
+  {
+    tag: 'DMCA / Legal / Tax / Gov',
+    re: /(?:\bdmca\b|1090840|takedown|cease\s+and\s+desist|\bgdpr\b|\bccpa\b|data\s+deletion|subpoena|law\s+firm|@irs\.gov|cp\s*575|tax\s+notice|\b1099\b|sos\.ok\.gov|annual\s+certificate|copyright\s+office|trademark\s+infringement)/i,
+  },
+  {
+    tag: 'Security Disclosure',
+    re: /(?:vulnerability|\bcve-\d{4}-\d+|\bresponsible\s+disclosure|security\s+report|\bssrf\b|\brce\b|\bxss\b|privilege\s+escalation|\bexploit\b|arbitrary\s+code|key\s+leak|security\s+alert|unauthorized\s+login)/i,
+  },
+  {
+    tag: 'Manual Key Re-Mint',
+    re: /(?:re-?mint|manual\s+key\s+replacement|demand\s+a\s+replacement)/i,
+  },
 ];
 
+const STRIPE_DOMAIN_RE = /(?:@stripe\.com|stripe\.com)/i;
+const ROUTINE_MARKETING_RE = /(?:monthly\s+digest|webinar|newsletter|product\s+updates|upcoming\s+event|join\s+us\s+at|save\s+your\s+seat)/i;
+
 const P1_RULES = [
-  { tag: 'Press / Directory', re: /(?:majorgeeks|console\.dev|alternativeto|producthunt|editorial|review\s*request|featured)/i },
-  { tag: 'Resend / npm / Infra', re: /(?:resend\.com|npmjs\.com|npmjs\.org|\bnpm\b.*publish|cloudflare\.com|play\.google\.com)/i },
-  { tag: 'Creator / VibeHub', re: /(?:youtube\.com|creator\s*collab|sponsor|partnership|vibehub|founding\s*builder)/i },
-  { tag: 'Customer Support', re: /(?:support@boobyte\.com|licenses@boobyte\.com|license\s*key|refund|bug\s*report|cannot\s*install|crash)/i },
+  { tag: 'MajorGeeks', re: /(?:@majorgeeks\.com|majorgeeks\.com|\bmajorgeeks\b)/i },
+  { tag: 'Console.dev', re: /(?:hello@console\.dev|@console\.dev|console\.dev)/i },
+  { tag: 'AlternativeTo', re: /(?:@alternativeto\.net|alternativeto\.net|\balternativeto\b)/i },
+  {
+    tag: 'Founding Builder',
+    re: /(?:hello@agentseal\.org|tad@tad\.md|service@x2v\.co|hi@lev\.engineer|steven\s+mamanakis|\bbamamana\b|@reinventingai|@gravently|@uglycurtains|@hermanthegerman88|founding\s+builder|vibehub\s+spotlight|episode\s+2)/i,
+  },
+  {
+    tag: 'First Paying Customer',
+    re: /(?:joat-pro-|ffpro-|beam-sup-|vox-sup-|creator\s+pro|stripe\s+receipt|checkout\s+confirmation)/i,
+  },
+  {
+    tag: 'YouTube / Creator Outreach',
+    re: /(?:youtube\.com|creator\s+collab|\bcollab\b|\bsponsor(?:ship)?\b|\baffiliate\b|press\s+kit|comp\s+key|review\s+unit)/i,
+  },
+  {
+    tag: 'winget-pkgs Moderator',
+    re: /(?:winget-pkgs|#518987|#518988|#519082|#519270)/i,
+  },
+  {
+    tag: 'Press / Partnership',
+    re: /(?:\bpress\b|\bpodcast\b|\binterview\b|bulk\s+license|team\s+license|\benterprise\b|commercial\s+licens|advertising|partnership)/i,
+  },
+  {
+    tag: 'Resend / npm / Infra',
+    re: /(?:resend\.com|npmjs\.com|npmjs\.org|cloudflare\.com)/i,
+  },
+];
+
+const NOISE_RULES = [
+  { tag: 'Automated Bot', re: /(?:microsoft-github-policy-service\[bot\]|\bmsftbot\b|noreply@github\.com(?=.*automated))/i },
+  { tag: 'Cold Pitch / Spam', re: /(?:guest\s+post|backlink\s+exchange|seo\s+agency|link\s+building|rank\s+#1\s+on\s+google|crypto\s+airdrop|guaranteed\s+traffic|boost\s+your\s+domain\s+authority)/i },
+];
+
+const P2_RULES = [
+  { tag: 'SmartScreen / SHA-256', re: /(?:smartscreen|windows\s+protected\s+your\s+pc|unrecognized\s+app|\bunsigned\b|false\s+positive|sha-?256|checksum|\bhash\b)/i },
+  { tag: 'LAN / Firewall Doctor', re: /(?:cannot\s+connect|won't\s+pair|pairing\s+failed|firewall|\bvpn\b|\b(?:8490|8590|8690|8765)\b|connection\s+doctor|localsubnet|qr\s+code)/i },
+  { tag: 'Self-Serve Key / Billing', re: /(?:lost\s+key|missing\s+key|resend\s+key|didn't\s+get\s+my\s+key|cancel\s+subscription|billing\s+portal|licenses@boobyte\.com|support@boobyte\.com)/i },
+  { tag: 'FireFly / Govee LAN', re: /(?:govee|lan\s+control|\b4002\b|2\.4\s*ghz|\bwled\b|openrgb|edge\s+zone|oled-lab|firefly)/i },
+  { tag: 'Vox Whisper / Hotkey', re: /(?:ggml-base|whisper|model_not_installed|ctrl\+shift\+space|\bhotkey\b|microphone|wasapi|pocket\s+ai)/i },
+  { tag: 'VibeHub / Public Q&A', re: /(?:vibehub|boobyte|\bwinget\b|npx\s+boobyte-pulse)/i },
 ];
 
 let cachedGmailToken = { token: '', expiresAt: 0, keyHash: '' };
@@ -62,6 +140,24 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
   const haystack = `${from}\n${to}\n${subject}\n${snippet}`;
   const folder = detectGmailFolder(labelIds);
 
+  // 1. Mandatory P0 Escalation Overrides (first match wins, even over P1/P2)
+  if (P0_ESCALATION_OVERRIDE_RE.test(haystack)) {
+    return {
+      priority: 'P0',
+      priorityLabel: 'P0 Red-Zone',
+      category: 'Escalation Override',
+      folder,
+    };
+  }
+  if (P0_COMPROMISE_RE.test(haystack) && !P2_SMARTSCREEN_CONTEXT_RE.test(haystack)) {
+    return {
+      priority: 'P0',
+      priorityLabel: 'P0 Red-Zone',
+      category: 'Security Claim',
+      folder,
+    };
+  }
+
   for (const rule of P0_RULES) {
     if (rule.re.test(haystack)) {
       return {
@@ -73,6 +169,29 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     }
   }
 
+  // Stripe sender rule: P0 unless explicitly routine zero-action marketing newsletter
+  if (STRIPE_DOMAIN_RE.test(from) && !ROUTINE_MARKETING_RE.test(haystack)) {
+    return {
+      priority: 'P0',
+      priorityLabel: 'P0 Red-Zone',
+      category: 'Stripe Account',
+      folder,
+    };
+  }
+
+  // 2. Automated Bot / Cold Pitch NOISE filter (prevent msftbot from matching winget-pkgs P1)
+  for (const rule of NOISE_RULES) {
+    if (rule.re.test(haystack)) {
+      return {
+        priority: 'NOISE',
+        priorityLabel: 'Noise / Archive',
+        category: rule.tag,
+        folder,
+      };
+    }
+  }
+
+  // 3. P1 High-Touch (Draft + Founder Review)
   for (const rule of P1_RULES) {
     if (rule.re.test(haystack)) {
       return {
@@ -82,6 +201,28 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
         folder,
       };
     }
+  }
+
+  // 4. P2 Green-Zone Support Topics
+  for (const rule of P2_RULES) {
+    if (rule.re.test(haystack)) {
+      return {
+        priority: 'P2',
+        priorityLabel: 'P2 Green-Zone',
+        category: rule.tag,
+        folder,
+      };
+    }
+  }
+
+  // 5. Routine Promotions marketing without BooByte triggers -> NOISE
+  if (folder === 'PROMOTIONS' && ROUTINE_MARKETING_RE.test(haystack)) {
+    return {
+      priority: 'NOISE',
+      priorityLabel: 'Noise / Archive',
+      category: 'Marketing Promo',
+      folder,
+    };
   }
 
   return {
@@ -183,7 +324,7 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
   const persistSecret = opts.persistSecret || null;
   const maxResults = Math.max(1, Math.min(25, safeNum(opts.maxResults || 20)));
 
-  const emptyCounts = { total: 0, p0: 0, p1: 0, p2: 0, spam: 0, promotions: 0, unread: 0 };
+  const emptyCounts = { total: 0, p0: 0, p1: 0, p2: 0, noise: 0, spam: 0, promotions: 0, unread: 0 };
   const setupHint = 'Run node scripts/oauth-gmail-readonly.mjs or click Connect Gmail (Read-Only) in Settings to authorize gmail.readonly into your encrypted local vault.';
 
   const tokRes = await getGmailAccessToken(secrets, { http, persistSecret, timeoutMs });
@@ -278,7 +419,7 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
   });
 
   const rawItems = (await Promise.all(detailCalls)).filter(Boolean);
-  const priorityOrder = { P0: 0, P1: 1, P2: 2 };
+  const priorityOrder = { P0: 0, P1: 1, P2: 2, NOISE: 3 };
   rawItems.sort((a, b) => {
     const pa = priorityOrder[a.priority] ?? 9;
     const pb = priorityOrder[b.priority] ?? 9;
@@ -291,6 +432,7 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
     p0: rawItems.filter((i) => i.priority === 'P0').length,
     p1: rawItems.filter((i) => i.priority === 'P1').length,
     p2: rawItems.filter((i) => i.priority === 'P2').length,
+    noise: rawItems.filter((i) => i.priority === 'NOISE').length,
     spam: rawItems.filter((i) => i.folder === 'SPAM').length,
     promotions: rawItems.filter((i) => i.folder === 'PROMOTIONS').length,
     unread: rawItems.filter((i) => i.unread).length,

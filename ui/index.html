@@ -128,9 +128,10 @@
           </div>
           <div id="inboxMeta" class="panel-meta"></div>
         </div>
-        <div class="inbox-tabs" role="tablist" aria-label="Inbox Mode">
+        <div class="inbox-tabs" role="tablist" aria-label="Inbox and Draft Queue Mode">
           <button id="btnTabComments" type="button" class="seg-btn active" role="tab" aria-selected="true">Comment Inbox</button>
           <button id="btnTabSupport" type="button" class="seg-btn" role="tab" aria-selected="false">Support Inbox</button>
+          <button id="btnTabDrafts" type="button" class="seg-btn" role="tab" aria-selected="false">Draft Queue</button>
         </div>
         <div id="commentInboxView">
           <div class="filter-bar">
@@ -149,6 +150,104 @@
           </div>
           <div id="supportInboxBody" class="comment-list"></div>
         </div>
+        <div id="draftQueueView" class="hidden">
+          <div class="filter-bar">
+            <div id="draftFilters" class="filter-pills"></div>
+            <button id="btnNewDraft" type="button" class="btn btn-sm btn-primary">+ New Draft</button>
+          </div>
+
+          <form id="draftForm" class="draft-editor hidden">
+            <div class="draft-editor-head">
+              <strong id="draftEditorTitle">New Local Draft</strong>
+              <button id="btnCancelDraft" type="button" class="btn btn-sm">Cancel</button>
+            </div>
+            <div class="form-grid">
+              <div class="field full">
+                <label for="draftTitle">
+                  <span>Video / Post Title</span>
+                  <span id="draftTitleCount" class="mono field-hint">0/100</span>
+                </label>
+                <input id="draftTitle" class="input" type="text" maxlength="160" required placeholder="e.g. Zero-Dependency Local Analytics Demo">
+              </div>
+              <div class="field full">
+                <label for="draftShortTitle">
+                  <span>YouTube Shorts Title (optional, max 100 chars)</span>
+                  <span id="draftShortCount" class="mono field-hint">0/100</span>
+                </label>
+                <input id="draftShortTitle" class="input" type="text" maxlength="140" placeholder="Defaults to main title if blank">
+              </div>
+              <div class="field">
+                <label for="draftProductTag">Target App / Product Tag</label>
+                <input id="draftProductTag" class="input" type="text" maxlength="40" placeholder="e.g. BooByte Pulse, JOAT, FireFly, Vox">
+              </div>
+              <div class="field">
+                <label for="draftHookVariant">Hook Variant</label>
+                <select id="draftHookVariant" class="input">
+                  <option value="A">Hook A (Problem-First)</option>
+                  <option value="B">Hook B (Speed / Demo-First)</option>
+                  <option value="C">Hook C (Contrarian / Stat-First)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="draftStatus">Pipeline Status</label>
+                <select id="draftStatus" class="input">
+                  <option value="idea">Idea</option>
+                  <option value="scripted">Scripted</option>
+                  <option value="filmed">Filmed</option>
+                  <option value="rendered">Rendered</option>
+                  <option value="scheduled">Scheduled</option>
+                  <option value="published">Published</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="draftScheduledFor">Scheduled Date / Time</label>
+                <input id="draftScheduledFor" class="input" type="datetime-local">
+              </div>
+              <div class="field full">
+                <label>Target Platforms</label>
+                <div class="check-grid draft-plat-grid">
+                  <label class="toggle-label"><input type="checkbox" name="draftPlatform" value="youtube" checked> YouTube 16:9</label>
+                  <label class="toggle-label"><input type="checkbox" name="draftPlatform" value="youtube_shorts" checked> YT Shorts</label>
+                  <label class="toggle-label"><input type="checkbox" name="draftPlatform" value="tiktok" checked> TikTok</label>
+                  <label class="toggle-label"><input type="checkbox" name="draftPlatform" value="instagram_reels" checked> IG Reels</label>
+                  <label class="toggle-label"><input type="checkbox" name="draftPlatform" value="facebook_page" checked> FB Reels</label>
+                  <label class="toggle-label"><input type="checkbox" name="draftPlatform" value="x" checked> X</label>
+                </div>
+              </div>
+              <div class="field full">
+                <label for="draftCaption">
+                  <span>Caption / Description</span>
+                  <button id="btnInsertSlogan" type="button" class="seg-btn seg-btn-xs">+ Verbatim Slogan</button>
+                </label>
+                <textarea id="draftCaption" class="input draft-textarea" rows="4" maxlength="5000" placeholder="Write description or caption..."></textarea>
+              </div>
+              <div class="field full">
+                <label for="draftXText">
+                  <span>X Post Override (optional, max 280 chars)</span>
+                  <span id="draftXCount" class="mono field-hint">0/280</span>
+                </label>
+                <textarea id="draftXText" class="input draft-textarea" rows="2" maxlength="600" placeholder="Short X copy (uses main caption if blank)"></textarea>
+              </div>
+              <div class="field">
+                <label for="draftTags">Tags / Hashtags (comma-separated)</label>
+                <input id="draftTags" class="input" type="text" maxlength="200" placeholder="BooByte, OpenSource, LocalFirst">
+              </div>
+              <div class="field">
+                <label for="draftPackPath">Local Publish Pack Path (optional)</label>
+                <input id="draftPackPath" class="input mono" type="text" maxlength="260" placeholder="e.g. C:\BooByte\Publish\16-next-launch">
+              </div>
+            </div>
+            <div id="draftLintBar" class="draft-lint-bar"></div>
+            <div class="draft-editor-footer">
+              <span id="draftEditorHint" class="field-hint">Saved strictly on local disk (drafts.json, zero cloud sync).</span>
+              <div class="topbar-actions">
+                <button id="btnSaveDraft" type="submit" class="btn btn-sm btn-primary">Save Local Draft</button>
+              </div>
+            </div>
+          </form>
+
+          <div id="draftQueueList" class="comment-list"></div>
+        </div>
       </article>
 
       <article class="panel">
@@ -165,7 +264,7 @@
 
     <footer class="app-footer">
       <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero telemetry | AGPL-3.0</div>
-      <div class="kbd-hint">Keys: [R] Refresh | [F] Flex Card | [S] Settings | [D] Demo</div>
+      <div class="kbd-hint">Keys: [R] Refresh | [F] Flex Card | [Q] Drafts | [S] Settings | [D] Demo</div>
       <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a></div>
     </footer>
   </div>
