@@ -27,6 +27,7 @@ import { fetchX } from '../src/providers/x.mjs';
 import { fetchYouTube, parseYouTubeChannelInput, resolveYouTubeChannelId } from '../src/providers/youtube.mjs';
 import { createPulseServer } from '../src/server.mjs';
 import { buildVideoShowdown, computeTitleSimilarity, tokenizeTitle } from '../src/video-showdown.mjs';
+import { MILESTONE_PRESETS, buildMilestoneSnippet, buildPresetPatch } from '../ui/milestone-presets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -759,9 +760,11 @@ test('server enforces Host guard, Origin + X-Pulse-Request CSRF guards, 413 cap,
 
     const cssRes = await rawHttp({ port: info.port, reqPath: '/styles.css', headers: { Host: `127.0.0.1:${info.port}` } });
     const jsRes = await rawHttp({ port: info.port, reqPath: '/app.js', headers: { Host: `127.0.0.1:${info.port}` } });
+    const presetRes = await rawHttp({ port: info.port, reqPath: '/milestone-presets.js', headers: { Host: `127.0.0.1:${info.port}` } });
     const svgRes = await rawHttp({ port: info.port, reqPath: '/favicon.svg', headers: { Host: `127.0.0.1:${info.port}` } });
     assert.equal(cssRes.status, 200);
     assert.equal(jsRes.status, 200);
+    assert.equal(presetRes.status, 200);
     assert.equal(svgRes.status, 200);
 
     // 6. Credentials API returns booleans ONLY
@@ -850,6 +853,136 @@ test('POST /api/mark-seen immediately zeroes deltas and clears NEW comment flags
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('fetchPackages gracefully handles <24h npm downloads 404 via registry latest lookup', async () => {
+  const mockHttp = async (url) => {
+    if (url.includes('api.npmjs.org/downloads/point/')) {
+      return { ok: false, status: 404, json: { error: 'package boobyte-pulse not found' } };
+    }
+    if (url.includes('registry.npmjs.org/boobyte-pulse/latest')) {
+      return { ok: true, status: 200, json: { name: 'boobyte-pulse', version: '1.0.0' } };
+    }
+    if (url.includes('registry.npmjs.org/does-not-exist-pkg/latest')) {
+      return { ok: false, status: 404, json: { error: 'Not found' } };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const res = await fetchPackages(
+    { packages: { npm: ['boobyte-pulse', 'does-not-exist-pkg'], pypi: [], docker: [] } },
+    { http: mockHttp }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.items.length, 2);
+  const livePkg = res.items.find((i) => i.name === 'boobyte-pulse');
+  assert.equal(livePkg.ok, true);
+  assert.equal(livePkg.indexing, true);
+  assert.equal(livePkg.version, '1.0.0');
+  const missingPkg = res.items.find((i) => i.name === 'does-not-exist-pkg');
+  assert.equal(missingPkg.ok, false);
+});
+
+test('fetchTikTok paginates across cursors, deduplicates, and sorts newest first', async () => {
+  const bodies = [];
+  const mockHttp = async (url, opts) => {
+    if (url.includes('/oauth/token/')) {
+      return { ok: true, status: 200, json: { access_token: 'tt_tok', refresh_token: 'tt_ref', expires_in: 86400, scope: 'user.info.stats,video.list' } };
+    }
+    if (url.includes('/v2/user/info/')) {
+      return { ok: true, status: 200, json: { data: { user: { open_id: 'u1', display_name: 'BooByte', video_count: 3 } } } };
+    }
+    if (url.includes('/v2/video/list/')) {
+      const parsed = JSON.parse(opts.body);
+      bodies.push(parsed);
+      if (!parsed.cursor) {
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            data: {
+              videos: [
+                { id: 'v_old', title: 'Older Clip', create_time: 1798000000, view_count: 10 },
+                { id: 'v_mid', title: 'Middle Clip', create_time: 1798200000, view_count: 20 },
+              ],
+              has_more: true,
+              cursor: 1798000000000,
+            },
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          data: {
+            videos: [
+              { id: 'v_mid', title: 'Middle Clip Duplicate', create_time: 1798200000, view_count: 20 },
+              { id: 'v_new', title: 'Newest Clip', create_time: 1798500000, view_count: 55 },
+            ],
+            has_more: false,
+            cursor: 0,
+          },
+        },
+      };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const res = await fetchTikTok(
+    { tiktok: { handle: '@boobytestudio' } },
+    { TIKTOK_CLIENT_KEY: 'ck', TIKTOK_CLIENT_SECRET: 'cs', TIKTOK_REFRESH_TOKEN: 'tt_ref' },
+    { http: mockHttp }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].cursor, 1798000000000);
+  assert.equal(res.items.length, 3);
+  assert.equal(res.items[0].id, 'v_new');
+  assert.equal(res.items[1].id, 'v_mid');
+  assert.equal(res.items[2].id, 'v_old');
+  assert.equal(res.stats.views, 85);
+  assert.equal(res.apiVideoCount, 3);
+  assert.equal(res.apiHasMore, false);
+});
+
+test('Milestone Flex Card presets and share/badge snippets generate live boobyte.com/pulse and vibehub.boobyte.com links without private revenue leakage', () => {
+  const demo = buildDemoSnapshot('1.0.0');
+  demo.packages = {
+    configured: true,
+    items: [{ ok: true, indexing: true, version: '1.0.0', registry: 'npm', name: 'boobyte-pulse', monthly: 0, weekly: 0, total: 0 }],
+    stats: { totalMonthlyDownloads: 0, totalWeeklyDownloads: 0, totalDockerPulls: 0, packageCount: 1 },
+  };
+  demo.totals.packageMonthlyDownloads = 0;
+
+  assert.deepEqual(Object.keys(MILESTONE_PRESETS).sort(), ['github', 'npm', 'overview', 'vibehub']);
+
+  const ghPatch = buildPresetPatch('github', demo);
+  assert.equal(ghPatch.accent, 'green');
+  assert.equal(ghPatch.showInstalls, true);
+  assert.equal(ghPatch.showRevenue, false);
+  assert.match(ghPatch.headline, /Human Installs on GitHub/);
+
+  const npmPatch = buildPresetPatch('npm', demo);
+  assert.equal(npmPatch.accent, 'cyan');
+  assert.equal(npmPatch.showPackages, true);
+  assert.match(npmPatch.headline, /boobyte-pulse v1\.0\.0 on npm/);
+
+  const vhPatch = buildPresetPatch('vibehub', demo);
+  assert.equal(vhPatch.accent, 'gold');
+  assert.match(vhPatch.subtitle, /vibehub\.boobyte\.com/);
+
+  const socialSnippet = buildMilestoneSnippet(demo, { ...vhPatch, showRevenue: false }, 'social');
+  assert.match(socialSnippet, /https:\/\/boobyte\.com\/pulse/);
+  assert.match(socialSnippet, /https:\/\/vibehub\.boobyte\.com/);
+  assert.equal(socialSnippet.includes('$'), false);
+  assert.equal(/[\u2013\u2014]/.test(socialSnippet), false);
+
+  const badgeSnippet = buildMilestoneSnippet(demo, npmPatch, 'badge');
+  assert.match(badgeSnippet, /img\.shields\.io\/npm\/v\/boobyte-pulse/);
+  assert.match(badgeSnippet, /https:\/\/boobyte\.com\/pulse/);
+  assert.match(badgeSnippet, /https:\/\/vibehub\.boobyte\.com/);
+  assert.equal(/[\u2013\u2014]/.test(badgeSnippet), false);
 });
 
 test('CLI entrypoint uses LF line endings for macOS/Linux npx compatibility', () => {

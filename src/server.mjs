@@ -136,6 +136,12 @@ export function createPulseServer({
         return res.end(js);
       }
 
+      if (method === 'GET' && url.pathname === '/milestone-presets.js') {
+        const js = fs.readFileSync(path.join(UI_DIR, 'milestone-presets.js'), 'utf8');
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(js);
+      }
+
       if (method === 'GET' && url.pathname === '/favicon.svg') {
         const svg = fs.readFileSync(path.join(UI_DIR, 'favicon.svg'), 'utf8');
         res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'max-age=86400' });

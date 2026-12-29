@@ -1,4 +1,5 @@
 // Frontend UI controller and HTML5 Canvas Flex Card exporter (zero external dependencies, strict CSP).
+import { MILESTONE_PRESETS, buildMilestoneSnippet, buildPresetPatch } from './milestone-presets.js';
 
 const PLATFORM_META = {
   youtube: { label: 'YouTube', short: 'YT', pill: 'pill-yt', color: '#FF4D5E' },
@@ -38,6 +39,8 @@ const state = {
   hideOwner: true,
   onboardingDismissed: false,
   flex: {
+    preset: 'overview',
+    snippetMode: 'social',
     format: 'landscape',
     accent: 'cyan',
     headline: 'Launch & Growth Snapshot',
@@ -561,12 +564,16 @@ function renderReleasesAndPackages(snap) {
     for (const item of pkgs.items) {
       const href = safeHref(item.url);
       const regBadge = item.registry === 'npm' ? 'pill-red' : item.registry === 'pypi' ? 'pill-cyan' : 'pill-fb';
-      const primaryMetric = item.registry === 'docker'
-        ? `${fmtInt(item.total)} total pulls`
-        : `${fmtInt(item.monthly)} / 30d`;
-      const secondaryMetric = item.registry === 'docker'
-        ? `${fmtInt(item.stars)} Docker stars`
-        : `${fmtInt(item.weekly)} / 7d`;
+      const primaryMetric = item.indexing
+        ? `${item.version ? `v${item.version} ` : ''}published`
+        : item.registry === 'docker'
+          ? `${fmtInt(item.total)} total pulls`
+          : `${fmtInt(item.monthly)} / 30d`;
+      const secondaryMetric = item.indexing
+        ? 'Stats sync ~24h'
+        : item.registry === 'docker'
+          ? `${fmtInt(item.stars)} Docker stars`
+          : `${fmtInt(item.weekly)} / 7d`;
 
       pkgGrid.appendChild(
         el(
@@ -1020,9 +1027,11 @@ function renderFlexCanvas() {
   ctx.stroke();
 
   const subtitle = state.flex.subtitle.trim() || snap.brandName || 'My Studio';
+  const presetMeta = MILESTONE_PRESETS[state.flex.preset] || MILESTONE_PRESETS.overview;
   ctx.fillStyle = theme.primary;
   ctx.font = '700 20px "Segoe UI", -apple-system, sans-serif';
-  ctx.fillText(fitText(ctx, subtitle.toUpperCase(), W - pad * 2 - 220), pulseX + 58, pulseY + 25);
+  const maxSubW = presetMeta.badgeText ? W - pad * 2 - 420 : W - pad * 2 - 220;
+  ctx.fillText(fitText(ctx, subtitle.toUpperCase(), Math.max(140, maxSubW)), pulseX + 58, pulseY + 25);
 
   // Date stamp pill on top right
   const stamp = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -1036,6 +1045,21 @@ function renderFlexCanvas() {
   ctx.stroke();
   ctx.fillStyle = '#9BB0C9';
   ctx.fillText(stamp, W - pad - stampW + 14, pulseY + 23);
+
+  // Optional Milestone Preset badge pill beside date stamp
+  if (presetMeta.badgeText) {
+    ctx.font = '700 14px Consolas, monospace';
+    const badgeW = ctx.measureText(presetMeta.badgeText).width + 24;
+    const badgeX = W - pad - stampW - badgeW - 10;
+    ctx.fillStyle = theme.soft;
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, badgeX, pulseY + 2, badgeW, 30, 15);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = theme.primary;
+    ctx.fillText(presetMeta.badgeText, badgeX + 12, pulseY + 22);
+  }
 
   // Headline
   const headlineY = isSquare ? pulseY + 78 : pulseY + 66;
@@ -1083,13 +1107,24 @@ function renderFlexCanvas() {
     }
   }
   if (state.flex.showPackages) {
+    const pkgItems = Array.isArray(snap.packages?.items) ? snap.packages.items : [];
+    const indexingPkg = pkgItems.find((i) => i && i.ok && i.indexing);
     if (snap.packages?.configured || Number(t.packageMonthlyDownloads || 0) > 0) {
-      tiles.push({
-        label: 'PACKAGE DOWNLOADS (30D)',
-        value: fmtInt(t.packageMonthlyDownloads),
-        sub: `${fmtInt(snap.packages?.stats?.totalDockerPulls || 0)} Docker pulls`,
-        accent: '#4D9BFF',
-      });
+      if (Number(t.packageMonthlyDownloads || 0) === 0 && indexingPkg) {
+        tiles.push({
+          label: 'NPM PACKAGE LIVE',
+          value: indexingPkg.version ? `v${indexingPkg.version}` : 'LIVE',
+          sub: `${indexingPkg.name} | npm stats sync ~24h`,
+          accent: '#4D9BFF',
+        });
+      } else {
+        tiles.push({
+          label: 'PACKAGE DOWNLOADS (30D)',
+          value: fmtInt(t.packageMonthlyDownloads),
+          sub: `${fmtInt(snap.packages?.stats?.totalDockerPulls || 0)} Docker pulls`,
+          accent: '#4D9BFF',
+        });
+      }
     } else {
       const topPlat = snap.showdown?.topPlatform;
       const topMeta = topPlat?.platform ? PLATFORM_META[topPlat.platform] : null;
@@ -1341,12 +1376,46 @@ function renderFlexCanvas() {
   ctx.fillText('LOCAL-FIRST STATS | ZERO CLOUD TRACKERS', pad, footerY);
 
   if (state.flex.showWatermark) {
+    const footerLink = (MILESTONE_PRESETS[state.flex.preset] || MILESTONE_PRESETS.overview).footerDomain || 'boobyte.com/pulse';
     ctx.textAlign = 'right';
     ctx.fillStyle = theme.primary;
     ctx.font = '700 17px Consolas, monospace';
-    ctx.fillText('boobyte.com/pulse', W - pad, footerY);
+    ctx.fillText(footerLink, W - pad, footerY);
     ctx.textAlign = 'left';
   }
+
+  const snippetBox = $('flexSnippet');
+  if (snippetBox) {
+    snippetBox.value = buildMilestoneSnippet(snap, state.flex, state.flex.snippetMode);
+  }
+}
+
+function syncFlexControlInputs() {
+  $('btnPresetOverview').classList.toggle('active', state.flex.preset === 'overview');
+  $('btnPresetGithub').classList.toggle('active', state.flex.preset === 'github');
+  $('btnPresetNpm').classList.toggle('active', state.flex.preset === 'npm');
+  $('btnPresetVibehub').classList.toggle('active', state.flex.preset === 'vibehub');
+  $('btnAccentCyan').classList.toggle('active', state.flex.accent === 'cyan');
+  $('btnAccentGreen').classList.toggle('active', state.flex.accent === 'green');
+  $('btnAccentGold').classList.toggle('active', state.flex.accent === 'gold');
+  $('btnSnippetSocial').classList.toggle('active', state.flex.snippetMode === 'social');
+  $('btnSnippetBadge').classList.toggle('active', state.flex.snippetMode === 'badge');
+  $('flexHeadline').value = state.flex.headline;
+  $('flexSubtitle').value = state.flex.subtitle;
+  $('chkFlexViews').checked = state.flex.showViews;
+  $('chkFlexInstalls').checked = state.flex.showInstalls;
+  $('chkFlexStars').checked = state.flex.showStars;
+  $('chkFlexPackages').checked = state.flex.showPackages;
+  $('chkFlexShowdown').checked = state.flex.showShowdown;
+  $('chkFlexRevenue').checked = state.flex.showRevenue;
+  $('chkFlexWatermark').checked = state.flex.showWatermark;
+}
+
+function applyFlexPreset(presetId) {
+  if (!state.snapshot) return;
+  Object.assign(state.flex, buildPresetPatch(presetId, state.snapshot));
+  syncFlexControlInputs();
+  renderFlexCanvas();
 }
 
 let flexInitialized = false;
@@ -1364,15 +1433,7 @@ function openFlexModal() {
       state.flex.showWatermark = state.config.ui.flexWatermark;
     }
   }
-  $('flexHeadline').value = state.flex.headline;
-  $('flexSubtitle').value = state.flex.subtitle;
-  $('chkFlexViews').checked = state.flex.showViews;
-  $('chkFlexInstalls').checked = state.flex.showInstalls;
-  $('chkFlexStars').checked = state.flex.showStars;
-  $('chkFlexPackages').checked = state.flex.showPackages;
-  $('chkFlexShowdown').checked = state.flex.showShowdown;
-  $('chkFlexRevenue').checked = state.flex.showRevenue;
-  $('chkFlexWatermark').checked = state.flex.showWatermark;
+  syncFlexControlInputs();
   $('flexModal').classList.remove('hidden');
   renderFlexCanvas();
 }
@@ -1627,6 +1688,41 @@ function wireEvents() {
 
   // Flex Card Studio events
   $('btnCloseFlex').addEventListener('click', () => $('flexModal').classList.add('hidden'));
+
+  for (const [btnId, presetId] of [
+    ['btnPresetOverview', 'overview'],
+    ['btnPresetGithub', 'github'],
+    ['btnPresetNpm', 'npm'],
+    ['btnPresetVibehub', 'vibehub'],
+  ]) {
+    $(btnId).addEventListener('click', () => applyFlexPreset(presetId));
+  }
+
+  for (const [btnId, mode] of [
+    ['btnSnippetSocial', 'social'],
+    ['btnSnippetBadge', 'badge'],
+  ]) {
+    $(btnId).addEventListener('click', () => {
+      state.flex.snippetMode = mode;
+      $('btnSnippetSocial').classList.toggle('active', mode === 'social');
+      $('btnSnippetBadge').classList.toggle('active', mode === 'badge');
+      renderFlexCanvas();
+    });
+  }
+
+  $('btnCopySnippet').addEventListener('click', async () => {
+    const text = $('flexSnippet').value;
+    try {
+      await navigator.clipboard.writeText(text);
+      const label = state.flex.snippetMode === 'badge' ? 'README badge Markdown' : 'social share caption';
+      $('flexStatus').textContent = `Copied ${label} to clipboard.`;
+      showToast(`Copied ${label} to clipboard.`);
+    } catch {
+      $('flexSnippet').select();
+      $('flexStatus').textContent = 'Press Ctrl+C to copy the selected snippet.';
+      showToast('Snippet selected. Press Ctrl+C to copy.');
+    }
+  });
 
   $('btnFlexLandscape').addEventListener('click', () => {
     state.flex.format = 'landscape';

@@ -216,6 +216,16 @@
 
         <div class="flex-controls">
           <div class="field">
+            <label>Milestone Preset</label>
+            <div class="seg-group seg-group-4">
+              <button id="btnPresetOverview" type="button" class="seg-btn active">Overview</button>
+              <button id="btnPresetGithub" type="button" class="seg-btn">GitHub</button>
+              <button id="btnPresetNpm" type="button" class="seg-btn">npm</button>
+              <button id="btnPresetVibehub" type="button" class="seg-btn">VibeHub</button>
+            </div>
+          </div>
+
+          <div class="field">
             <label>Aspect Format</label>
             <div class="seg-group">
               <button id="btnFlexLandscape" type="button" class="seg-btn active">Landscape 1200x675</button>
@@ -259,6 +269,19 @@
             <button id="btnDownloadFlex" type="button" class="btn btn-primary">Download PNG</button>
             <button id="btnCopyFlex" type="button" class="btn">Copy Image</button>
           </div>
+
+          <div class="field snippet-box">
+            <label for="flexSnippet">
+              <span>Share &amp; Badge Snippet</span>
+              <span class="snippet-tabs">
+                <button id="btnSnippetSocial" type="button" class="seg-btn seg-btn-xs active">Social Post</button>
+                <button id="btnSnippetBadge" type="button" class="seg-btn seg-btn-xs">README Badge</button>
+              </span>
+            </label>
+            <textarea id="flexSnippet" class="input mono snippet-textarea" rows="3" readonly></textarea>
+            <button id="btnCopySnippet" type="button" class="btn btn-sm">Copy Share Snippet</button>
+          </div>
+
           <div id="flexStatus" class="field-hint">Tip: Post on X, Discord, or Show HN without sharing private revenue or emails.</div>
         </div>
       </div>

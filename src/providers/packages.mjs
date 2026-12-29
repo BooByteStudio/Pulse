@@ -28,6 +28,23 @@ export async function fetchPackages(config, opts = {}) {
         http(`https://api.npmjs.org/downloads/point/last-week/${enc}`, { timeoutMs }),
       ]);
       if (!mRes.ok && !wRes.ok) {
+        if (mRes.status === 404 || wRes.status === 404) {
+          const regRes = await http(`https://registry.npmjs.org/${enc}/latest`, { timeoutMs });
+          if (regRes.ok && (regRes.json?.version || regRes.json?.name)) {
+            return {
+              ok: true,
+              indexing: true,
+              version: String(regRes.json.version || ''),
+              note: 'Published on npm (download stats index within 24h)',
+              registry: 'npm',
+              name: pkgName,
+              url: `https://www.npmjs.com/package/${pkgName}`,
+              monthly: 0,
+              weekly: 0,
+              total: 0,
+            };
+          }
+        }
         return { ok: false, registry: 'npm', name: pkgName, url: `https://www.npmjs.com/package/${pkgName}`, error: `HTTP ${mRes.status}`, monthly: 0, weekly: 0, total: 0 };
       }
       return {

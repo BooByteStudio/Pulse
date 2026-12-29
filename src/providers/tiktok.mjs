@@ -115,19 +115,73 @@ export async function fetchTikTok(config, secrets = {}, opts = {}) {
     ? 'open_id,display_name,follower_count,following_count,likes_count,video_count'
     : 'open_id,display_name';
 
+  const maxPages = Math.max(1, Math.min(5, safeNum(opts.maxPages || 5)));
+
+  const fetchAllVideos = async () => {
+    if (!hasVideoScope) {
+      return {
+        ok: false,
+        status: 403,
+        json: { error: { code: 'scope_not_authorized' } },
+        videos: [],
+        hasMore: false,
+        pagesFetched: 0,
+      };
+    }
+
+    const collected = [];
+    const seenIds = new Set();
+    let cursor = null;
+    let hasMore = false;
+    let lastRes = null;
+    let pagesFetched = 0;
+
+    while (pagesFetched < maxPages) {
+      const payload = cursor ? { max_count: 20, cursor } : { max_count: 20 };
+      const res = await http(
+        'https://open.tiktokapis.com/v2/video/list/?fields=id,create_time,cover_image_url,share_url,video_description,duration,title,like_count,comment_count,share_count,view_count',
+        {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          timeoutMs,
+        }
+      );
+      lastRes = res;
+      pagesFetched += 1;
+      if (!res.ok) break;
+
+      const data = res.json?.data || {};
+      const pageVideos = Array.isArray(data.videos) ? data.videos : [];
+      for (const v of pageVideos) {
+        const vid = String(v?.id || '');
+        if (vid && seenIds.has(vid)) continue;
+        if (vid) seenIds.add(vid);
+        collected.push(v);
+      }
+
+      hasMore = Boolean(data.has_more);
+      const nextCursor = data.cursor;
+      if (!hasMore || !nextCursor || nextCursor === cursor || pageVideos.length === 0) {
+        break;
+      }
+      cursor = nextCursor;
+    }
+
+    collected.sort((a, b) => safeNum(b?.create_time) - safeNum(a?.create_time));
+    return {
+      ok: Boolean(lastRes?.ok) || collected.length > 0,
+      status: lastRes?.status || 200,
+      json: lastRes?.json || null,
+      videos: collected,
+      hasMore,
+      pagesFetched,
+    };
+  };
+
   const [userRes, videosRes] = await Promise.all([
     http(`https://open.tiktokapis.com/v2/user/info/?fields=${userFields}`, { headers, timeoutMs }),
-    hasVideoScope
-      ? http(
-          'https://open.tiktokapis.com/v2/video/list/?fields=id,create_time,cover_image_url,share_url,video_description,duration,title,like_count,comment_count,share_count,view_count',
-          {
-            method: 'POST',
-            headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ max_count: 20 }),
-            timeoutMs,
-          }
-        )
-      : Promise.resolve({ ok: false, status: 403, json: { error: { code: 'scope_not_authorized' } } }),
+    fetchAllVideos(),
   ]);
 
   let finalUserRes = userRes;
@@ -154,7 +208,7 @@ export async function fetchTikTok(config, secrets = {}, opts = {}) {
   }
 
   const user = finalUserRes.json?.data?.user || {};
-  const videos = videosRes.ok && Array.isArray(videosRes.json?.data?.videos) ? videosRes.json.data.videos : [];
+  const videos = Array.isArray(videosRes.videos) ? videosRes.videos : [];
   const videosErrCode = String(videosRes.json?.error?.code || '');
   const videosMissingScope = !hasVideoScope || (!videosRes.ok && (videosRes.status === 403 || videosErrCode === 'scope_not_authorized'));
 
@@ -197,6 +251,8 @@ export async function fetchTikTok(config, secrets = {}, opts = {}) {
     url: profileUrl,
     missingScope,
     scopeHint: missingScope ? 'Authorize TikTok Display API scopes (user.info.stats, video.list) to pull views and follower stats.' : '',
+    apiVideoCount: safeNum(user.video_count),
+    apiHasMore: Boolean(videosRes.hasMore),
     stats: {
       followers: safeNum(user.follower_count),
       posts: safeNum(user.video_count || items.length),
