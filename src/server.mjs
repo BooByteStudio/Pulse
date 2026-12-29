@@ -47,11 +47,15 @@ const SECURITY_HEADERS = {
 };
 
 function sendJson(res, data, status = 200) {
-  res.writeHead(status, {
+  const headers = {
     ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-  });
+  };
+  if (status === 403 || status === 413 || status === 415) {
+    headers.Connection = 'close';
+  }
+  res.writeHead(status, headers);
   res.end(JSON.stringify(data));
 }
 
@@ -124,9 +128,11 @@ export function createPulseServer({
       if (String(req.headers['x-pulse-request'] || '').trim() !== '1') {
         return sendJson(res, { ok: false, error: 'Missing X-Pulse-Request CSRF header' }, 403);
       }
-      const contentType = String(req.headers['content-type'] || '').toLowerCase();
-      if (!contentType.startsWith('application/json')) {
-        return sendJson(res, { ok: false, error: 'Expected application/json Content-Type' }, 415);
+      if (method === 'POST' || method === 'PUT') {
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        if (!contentType.startsWith('application/json')) {
+          return sendJson(res, { ok: false, error: 'Expected application/json Content-Type' }, 415);
+        }
       }
     }
 
@@ -239,6 +245,8 @@ export function createPulseServer({
       }
 
       if (method === 'POST' && url.pathname === '/api/refresh') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
         const snap = await cache.getSnapshot({ force: true });
         return sendJson(res, {
           ok: Boolean(snap?.ok),
@@ -317,15 +325,18 @@ export function createPulseServer({
       const draftItemMatch = url.pathname.match(/^\/api\/drafts\/([A-Za-z0-9_-]{3,80})$/);
       if (draftItemMatch && (method === 'PUT' || method === 'DELETE')) {
         const draftId = draftItemMatch[1];
-        if (cache.isDemoMode()) {
-          return sendJson(res, { ok: false, error: 'Switch out of Demo Mode to modify local drafts.' }, 400);
-        }
         if (method === 'DELETE') {
+          if (cache.isDemoMode()) {
+            return sendJson(res, { ok: false, error: 'Switch out of Demo Mode to modify local drafts.' }, 400);
+          }
           const out = draftStore.deleteDraft(draftId);
           return sendJson(res, { ok: true, ...out });
         }
         const body = await readJsonBody(req);
         if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (cache.isDemoMode()) {
+          return sendJson(res, { ok: false, error: 'Switch out of Demo Mode to modify local drafts.' }, 400);
+        }
         if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
         const updated = draftStore.updateDraft(draftId, body);
         return sendJson(res, { ok: true, ...updated });
@@ -364,6 +375,8 @@ export function createPulseServer({
       }
 
       if (method === 'POST' && url.pathname === '/api/mark-seen') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
         if (cache.isDemoMode()) {
           return sendJson(res, { ok: true, demoMode: true, savedAt: new Date().toISOString() });
         }

@@ -162,9 +162,11 @@ function showToast(message, isError = false) {
 async function apiJson(url, options = {}) {
   const method = String(options.method || 'GET').toUpperCase();
   const isMutating = method === 'POST' || method === 'PUT' || method === 'DELETE';
-  const baseHeaders = isMutating
-    ? { 'Content-Type': 'application/json', 'X-Pulse-Request': '1' }
-    : {};
+  const baseHeaders = method === 'DELETE'
+    ? { 'X-Pulse-Request': '1' }
+    : isMutating
+      ? { 'Content-Type': 'application/json', 'X-Pulse-Request': '1' }
+      : {};
   const res = await fetch(url, {
     ...options,
     headers: { ...baseHeaders, ...(options.headers || {}) },
@@ -972,7 +974,7 @@ function renderDraftQueue() {
               class: 'btn btn-sm btn-danger',
               text: 'Delete',
               onClick: async () => {
-                const res = await apiJson(`/api/drafts/${encodeURIComponent(d.id)}`, { method: 'DELETE', body: '{}' });
+                const res = await apiJson(`/api/drafts/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
                 if (res.ok) {
                   showToast('Local draft deleted.');
                   await loadDrafts();

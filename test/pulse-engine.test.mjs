@@ -50,7 +50,11 @@ function makeTempDir(prefix = 'boobyte-pulse-test-') {
 
 function rawHttp({ port, method = 'GET', reqPath = '/', headers = {}, body = null }) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers }, (res) => {
+    const reqHeaders = { ...headers };
+    if (body !== null && body !== undefined && reqHeaders['Content-Length'] === undefined && reqHeaders['content-length'] === undefined) {
+      reqHeaders['Content-Length'] = Buffer.byteLength(body);
+    }
+    const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers: reqHeaders }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
@@ -1465,13 +1469,12 @@ test('server supports /api/drafts REST CRUD, export, CSRF guard, and Demo Mode p
     assert.equal(exp.json.filename, 'captions.json');
     assert.equal(exp.json.pack.title, 'Wave 2 Launch Clip');
 
-    // DELETE removes draft
+    // DELETE removes draft (RFC 9110 bodyless DELETE with X-Pulse-Request CSRF header)
     const deleted = await rawHttp({
       port: info.port,
       method: 'DELETE',
       reqPath: `/api/drafts/${id}`,
-      headers: mutHeaders,
-      body: '{}',
+      headers: { Host: `127.0.0.1:${info.port}`, 'X-Pulse-Request': '1' },
     });
     assert.equal(deleted.status, 200);
     assert.equal(deleted.json.deleted, true);
