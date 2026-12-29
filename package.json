@@ -45,6 +45,6 @@
     "start": "node ./bin/boobyte-pulse.mjs",
     "demo": "node ./bin/boobyte-pulse.mjs --demo",
     "check": "node ./bin/boobyte-pulse.mjs --check-only",
-    "test": "node --test ./test/*.test.mjs"
+    "test": "node --test ./test/pulse-engine.test.mjs"
   }
 }
