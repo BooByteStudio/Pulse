@@ -15,6 +15,7 @@ import {
   exportDraftAsReadyPack,
   lintDraft,
 } from './drafts.mjs';
+import { DEFAULT_BEAM_ECOSYSTEM_URL, beamFlexCardToPhone } from './ecosystem-beam.mjs';
 import { createOAuthSessionManager, renderCallbackHtml } from './oauth-broker.mjs';
 import {
   PULSE_VERSION,
@@ -27,6 +28,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.resolve(__dirname, '..', 'ui');
 const MAX_JSON_BODY = 32768;
+const MAX_FLEX_BODY = 12 * 1024 * 1024;
 
 const CSP_HEADER = [
   "default-src 'self'",
@@ -59,14 +61,14 @@ function sendJson(res, data, status = 200) {
   res.end(JSON.stringify(data));
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MAX_JSON_BODY) {
   return new Promise((resolve) => {
     const chunks = [];
     let size = 0;
     let tooLarge = false;
     req.on('data', (c) => {
       size += c.length;
-      if (size <= MAX_JSON_BODY) {
+      if (size <= maxBytes) {
         chunks.push(c);
       } else {
         tooLarge = true;
@@ -91,6 +93,8 @@ export function createPulseServer({
   demoMode = false,
   collectFn = collectSnapshot,
   oauthHttp = undefined,
+  beamUrl = DEFAULT_BEAM_ECOSYSTEM_URL,
+  beamTransport = undefined,
   onShutdown = null,
 } = {}) {
   const host = '127.0.0.1';
@@ -340,6 +344,37 @@ export function createPulseServer({
         if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
         const updated = draftStore.updateDraft(draftId, body);
         return sendJson(res, { ok: true, ...updated });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/drafts/import-publish-packs') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        if (cache.isDemoMode()) {
+          return sendJson(res, { ok: false, error: 'Exit Demo Mode to import local publish packs into drafts.json.' }, 400);
+        }
+        const cfg = store.loadConfig();
+        const publishDir = String(body.publishDir || cfg.publish?.dir || '').trim();
+        const out = draftStore.importPublishPacks({
+          publishDir,
+          includeRendered: Boolean(body.includeRendered),
+        });
+        return sendJson(res, { ok: true, ...out });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/flex/beam-to-phone') {
+        const body = await readJsonBody(req, MAX_FLEX_BODY);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'PNG payload exceeds 12 MiB limit.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        const result = await beamFlexCardToPhone({
+          exportsDir: store.exportsDir,
+          pngDataUrl: body.pngDataUrl,
+          filename: body.filename,
+          label: body.label,
+          beamUrl,
+          ...(beamTransport ? { transport: beamTransport } : {}),
+        });
+        return sendJson(res, result, result.status || (result.ok ? 200 : 502));
       }
 
       if (method === 'POST' && url.pathname === '/api/oauth/start') {

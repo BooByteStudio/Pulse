@@ -153,7 +153,10 @@
         <div id="draftQueueView" class="hidden">
           <div class="filter-bar">
             <div id="draftFilters" class="filter-pills"></div>
-            <button id="btnNewDraft" type="button" class="btn btn-sm btn-primary">+ New Draft</button>
+            <div class="topbar-actions">
+              <button id="btnImportPacks" type="button" class="btn btn-sm">Import Ready Packs</button>
+              <button id="btnNewDraft" type="button" class="btn btn-sm btn-primary">+ New Draft</button>
+            </div>
           </div>
 
           <form id="draftForm" class="draft-editor hidden">
@@ -381,6 +384,7 @@
             <button id="btnDownloadFlex" type="button" class="btn btn-primary">Download PNG</button>
             <button id="btnCopyFlex" type="button" class="btn">Copy Image</button>
           </div>
+          <button id="btnBeamFlex" type="button" class="btn">Beam PNG to Phone (Beam :8590)</button>
 
           <div class="field snippet-box">
             <label for="flexSnippet">
@@ -495,6 +499,10 @@
         <div class="field">
           <label for="cfgFunnelLabel">Funnel Section Title</label>
           <input id="cfgFunnelLabel" class="input" type="text" placeholder="Store &amp; Funnel">
+        </div>
+        <div class="field full">
+          <label for="cfgPublishDir">Local Publish Packs Directory (optional, for 1-click Draft Queue import)</label>
+          <input id="cfgPublishDir" class="input mono" type="text" maxlength="260" placeholder="e.g. C:\BooByte\Publish">
         </div>
 
         <div class="field full section-divider">2-Click Stateless OAuth Connect (Optional, 127.0.0.1 PKCE)</div>

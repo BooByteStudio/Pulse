@@ -293,6 +293,142 @@ export function buildDemoDrafts() {
   };
 }
 
+export function inferProductTagFromText(slugOrTitle = '') {
+  const s = String(slugOrTitle || '').toLowerCase();
+  if (/\bpulse\b/.test(s)) return 'BooByte Pulse';
+  if (/\bbeam\b|airpad|mlkit|taxpack|grab-pc-screen/.test(s)) return 'BooByte Beam';
+  if (/\bvox\b|whisper/.test(s)) return 'BooByte Vox';
+  if (/\bjoat\b|specbench/.test(s)) return 'JOAT';
+  if (/\bfirefly\b|govee|mobile-wand/.test(s)) return 'BooByte FireFly';
+  if (/\bvibehub\b/.test(s)) return 'VibeHub';
+  if (/savings-lab|stop-paying-rent/.test(s)) return 'Savings Lab';
+  return 'BooByte';
+}
+
+function normalizePackKey(packPath, hookVariant) {
+  return `${String(packPath || '').trim().replace(/[\\/]+$/, '').toLowerCase()}::${String(hookVariant || 'A').trim().toUpperCase()}`;
+}
+
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
+function extractVariantDraftsFromPack(packDir, { includeRendered = false } = {}) {
+  const dirName = path.basename(packDir);
+  const variantsPath = path.join(packDir, 'captions-variants.json');
+  const captionsPath = path.join(packDir, 'captions.json');
+  const has16x9 = fs.existsSync(path.join(packDir, 'video-16x9.mp4'));
+  const has9x16 = fs.existsSync(path.join(packDir, 'video-9x16.mp4'));
+  const hasRenderedVideo = has16x9 || has9x16;
+
+  const variantsJson = readJsonSafe(variantsPath);
+  const captionsJson = readJsonSafe(captionsPath);
+  if (!variantsJson && !captionsJson) return [];
+  if (!includeRendered && !variantsJson && has16x9 && has9x16) {
+    // Already-rendered legacy single-caption packs are skipped by default unless includeRendered is set
+    return [];
+  }
+
+  const defaultStatus = hasRenderedVideo ? 'rendered' : 'scripted';
+  const baseSlug = String(variantsJson?.slug || captionsJson?.slug || dirName).trim();
+  const baseTags = Array.isArray(captionsJson?.tags) ? captionsJson.tags : [];
+  const productTag = inferProductTagFromText(`${baseSlug} ${captionsJson?.title || ''}`);
+
+  if (variantsJson && variantsJson.variants && typeof variantsJson.variants === 'object') {
+    const mapKeys = [
+      ['hook_a', 'A'],
+      ['hook_b', 'B'],
+      ['hook_c', 'C'],
+    ];
+    const out = [];
+    for (const [vKey, hookLetter] of mapKeys) {
+      const v = variantsJson.variants[vKey];
+      if (!v || typeof v !== 'object') continue;
+      const ytShortTitle = String(v.youtube_shorts?.title || captionsJson?.short_title || captionsJson?.title || dirName).trim();
+      const ytTitle = String(captionsJson?.youtube?.title || captionsJson?.title || ytShortTitle).trim();
+      const caption = String(
+        v.youtube_shorts?.description ||
+        v.instagram_reels?.caption ||
+        v.tiktok?.caption ||
+        captionsJson?.description ||
+        variantsJson.shared_body_script ||
+        ''
+      ).trim();
+      const xText = String(v.x?.text || captionsJson?.x?.text || '').trim();
+      const platforms = [];
+      if (captionsJson?.youtube || has16x9) platforms.push('youtube');
+      if (v.youtube_shorts) platforms.push('youtube_shorts');
+      if (v.tiktok) platforms.push('tiktok');
+      if (v.instagram_reels) platforms.push('instagram_reels');
+      if (v.facebook_page) platforms.push('facebook_page');
+      if (v.x) platforms.push('x');
+
+      const hashTags = Array.isArray(v.tiktok?.hashtags)
+        ? v.tiktok.hashtags.map((h) => String(h || '').replace(/^#/, '').trim()).filter(Boolean)
+        : [];
+      const mergedTags = [...new Set([...baseTags, ...hashTags])].slice(0, 16);
+
+      out.push({
+        title: ytTitle || ytShortTitle,
+        shortTitle: ytShortTitle,
+        slug: `${toSlug(baseSlug)}-hook-${hookLetter.toLowerCase()}`,
+        productTag,
+        platforms: platforms.length > 0 ? platforms : ['youtube_shorts', 'tiktok', 'instagram_reels', 'facebook_page', 'x'],
+        hookVariant: hookLetter,
+        caption,
+        xText,
+        tags: mergedTags,
+        scheduledFor: '',
+        status: defaultStatus,
+        packPath: packDir,
+      });
+    }
+    if (out.length > 0) return out;
+  }
+
+  if (captionsJson) {
+    const title = String(captionsJson.youtube?.title || captionsJson.title || captionsJson.short_title || dirName).trim();
+    const shortTitle = String(captionsJson.youtube_shorts?.title || captionsJson.short_title || title).trim();
+    const caption = String(
+      captionsJson.youtube?.description ||
+      captionsJson.description ||
+      captionsJson.short_description ||
+      captionsJson.tiktok?.caption ||
+      ''
+    ).trim();
+    const xText = String(captionsJson.x?.text || '').trim();
+    const platforms = [];
+    if (captionsJson.youtube) platforms.push('youtube');
+    if (captionsJson.youtube_shorts) platforms.push('youtube_shorts');
+    if (captionsJson.tiktok) platforms.push('tiktok');
+    if (captionsJson.instagram_reels) platforms.push('instagram_reels');
+    if (captionsJson.facebook_page) platforms.push('facebook_page');
+    if (captionsJson.x) platforms.push('x');
+
+    return [{
+      title,
+      shortTitle,
+      slug: toSlug(baseSlug),
+      productTag,
+      platforms: platforms.length > 0 ? platforms : ['youtube', 'youtube_shorts', 'tiktok', 'instagram_reels', 'facebook_page', 'x'],
+      hookVariant: 'A',
+      caption,
+      xText,
+      tags: baseTags,
+      scheduledFor: '',
+      status: defaultStatus,
+      packPath: packDir,
+    }];
+  }
+
+  return [];
+}
+
 export function createDraftStore(draftsPath) {
   function readAllRaw() {
     try {
@@ -392,6 +528,74 @@ export function createDraftStore(draftsPath) {
     return { deleted: true, id: target };
   }
 
+  function importPublishPacks({ publishDir, includeRendered = false } = {}) {
+    const cleanDir = String(publishDir || '').trim();
+    if (!cleanDir) {
+      const err = new Error('Set a Local Publish Packs Directory in Settings or pass publishDir.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const resolvedDir = path.resolve(cleanDir);
+    if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
+      const err = new Error(`Publish directory not found: ${resolvedDir}`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const all = readAllRaw();
+    const existingKeys = new Set(all.map((d) => normalizePackKey(d.packPath, d.hookVariant)));
+    const entries = fs.readdirSync(resolvedDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    let packsMatched = 0;
+    let skippedCount = 0;
+    const importedIds = [];
+    const nowIso = new Date().toISOString();
+
+    for (const entry of entries) {
+      const packDir = path.join(resolvedDir, entry.name);
+      const candidates = extractVariantDraftsFromPack(packDir, { includeRendered: Boolean(includeRendered) });
+      if (candidates.length === 0) continue;
+      packsMatched += 1;
+
+      for (const cand of candidates) {
+        const clean = sanitizeDraftInput(cand);
+        const key = normalizePackKey(clean.packPath, clean.hookVariant);
+        if (existingKeys.has(key)) {
+          skippedCount += 1;
+          continue;
+        }
+        existingKeys.add(key);
+        const record = {
+          id: `draft-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          ...clean,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        all.unshift(record);
+        importedIds.push(record.id);
+      }
+    }
+
+    if (importedIds.length > 0) {
+      writeAllRaw(all);
+    }
+
+    const listed = listDrafts();
+    return {
+      publishDir: resolvedDir,
+      scannedDirs: entries.length,
+      packsMatched,
+      importedCount: importedIds.length,
+      skippedCount,
+      totalDrafts: listed.counts.total,
+      importedIds,
+      counts: listed.counts,
+      drafts: listed.drafts,
+    };
+  }
+
   return {
     draftsPath,
     listDrafts,
@@ -399,5 +603,6 @@ export function createDraftStore(draftsPath) {
     createDraft,
     updateDraft,
     deleteDraft,
+    importPublishPacks,
   };
 }

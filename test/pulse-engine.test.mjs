@@ -40,6 +40,7 @@ import { fetchYouTube, parseYouTubeChannelInput, resolveYouTubeChannelId } from 
 import { createPulseServer } from '../src/server.mjs';
 import { buildVideoShowdown, computeTitleSimilarity, tokenizeTitle } from '../src/video-showdown.mjs';
 import { MILESTONE_PRESETS, buildMilestoneSnippet, buildPresetPatch } from '../ui/milestone-presets.js';
+import { buildOpenBrowserCommand } from '../scripts/oauth-gmail-readonly.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -1508,6 +1509,217 @@ test('server supports /api/drafts REST CRUD, export, CSRF guard, and Demo Mode p
       body: JSON.stringify({ title: 'Should not write in demo' }),
     });
     assert.equal(demoWrite.status, 400);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('oauth-gmail-readonly buildOpenBrowserCommand uses PowerShell Start-Process on win32 so &state= is never truncated', () => {
+  const oauthUrl = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A8791%2Foauth%2Fcallback&state=s123&code_challenge=ch456&code_challenge_method=S256';
+  const winCmd = buildOpenBrowserCommand(oauthUrl, 'win32');
+  assert.equal(winCmd.command, 'powershell.exe');
+  assert.equal(winCmd.args.includes('cmd.exe'), false);
+  assert.equal(winCmd.args.includes('Start-Process -FilePath $env:PULSE_OPEN_URL'), true);
+  assert.equal(winCmd.env.PULSE_OPEN_URL, oauthUrl);
+  assert.equal(winCmd.env.PULSE_OPEN_URL.includes('&state=s123&code_challenge=ch456'), true);
+
+  const macCmd = buildOpenBrowserCommand(oauthUrl, 'darwin');
+  assert.equal(macCmd.command, 'open');
+  assert.deepEqual(macCmd.args, [oauthUrl]);
+
+  const linCmd = buildOpenBrowserCommand(oauthUrl, 'linux');
+  assert.equal(linCmd.command, 'xdg-open');
+  assert.deepEqual(linCmd.args, [oauthUrl]);
+
+  assert.throws(() => buildOpenBrowserCommand('javascript:alert(1)', 'win32'), /Only http/);
+});
+
+test('POST /api/flex/beam-to-phone saves validated PNG to exports and handles Beam online and offline cleanly', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  // Minimal valid 1x1 PNG bytes
+  const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  let mode = 'online';
+  let lastPayload = null;
+
+  const mockTransport = async (url, payload) => {
+    assert.equal(url, 'https://127.0.0.1:8590/api/local/ecosystem/beam-file');
+    lastPayload = payload;
+    if (mode === 'offline') {
+      throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8590'), { code: 'ECONNREFUSED' });
+    }
+    return { ok: true, status: 200, json: { ok: true, queued: true } };
+  };
+
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    beamTransport: mockTransport,
+    collectFn: async () => ({ ...buildDemoSnapshot('1.0.0'), demoMode: false }),
+  });
+  const info = await app.listen();
+  const mutHeaders = {
+    Host: `127.0.0.1:${info.port}`,
+    'Content-Type': 'application/json',
+    'X-Pulse-Request': '1',
+  };
+
+  try {
+    // 1. Online handoff succeeds and saves valid PNG under exports/
+    const okRes = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/flex/beam-to-phone',
+      headers: mutHeaders,
+      body: JSON.stringify({
+        pngDataUrl: `data:image/png;base64,${tinyPngBase64}`,
+        filename: '../evil/../../pulse-card.png',
+        label: 'Milestone Flex Card',
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.json.ok, true);
+    assert.equal(okRes.json.beamed, true);
+    assert.equal(fs.existsSync(okRes.json.savedPath), true);
+    assert.equal(path.dirname(okRes.json.savedPath), store.exportsDir);
+    assert.equal(lastPayload.filePath, okRes.json.savedPath);
+    assert.equal(lastPayload.sourceApp, 'boobyte-pulse');
+
+    // 2. Beam offline returns graceful 503 while still keeping the saved PNG locally
+    mode = 'offline';
+    const offRes = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/flex/beam-to-phone',
+      headers: mutHeaders,
+      body: JSON.stringify({ pngDataUrl: `data:image/png;base64,${tinyPngBase64}`, filename: 'offline-test.png' }),
+    });
+    assert.equal(offRes.status, 503);
+    assert.equal(offRes.json.ok, false);
+    assert.equal(offRes.json.offline, true);
+    assert.equal(fs.existsSync(offRes.json.savedPath), true);
+    assert.match(offRes.json.error, /offline/i);
+
+    // 3. Invalid non-PNG payload rejected with 400
+    const badRes = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/flex/beam-to-phone',
+      headers: mutHeaders,
+      body: JSON.stringify({ pngDataUrl: 'data:image/png;base64,bm90LWEtcG5nLWF0LWFsbA==' }),
+    });
+    assert.equal(badRes.status, 400);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/drafts/import-publish-packs imports multi-hook turnkey packs idempotently by packPath+hookVariant', async () => {
+  const dir = makeTempDir();
+  const pubDir = path.join(dir, 'Publish');
+  fs.mkdirSync(path.join(pubDir, '16-joat-v26-specbench-short'), { recursive: true });
+  fs.mkdirSync(path.join(pubDir, '12a-grab-pc-screen-short'), { recursive: true });
+  fs.mkdirSync(path.join(pubDir, '01-already-published'), { recursive: true });
+
+  fs.writeFileSync(
+    path.join(pubDir, '16-joat-v26-specbench-short', 'captions-variants.json'),
+    JSON.stringify({
+      slug: '16-joat-v26-specbench-short',
+      schema_version: 'multi-hook-v1',
+      variants: {
+        hook_a: {
+          youtube_shorts: { title: 'SpecBench Hook A #Shorts', description: 'Body A' },
+          tiktok: { caption: 'TT A', hashtags: ['#JOAT', '#SpecBench'] },
+          instagram_reels: { caption: 'IG A' },
+          facebook_page: { message: 'FB A' },
+          x: { text: 'X Hook A' },
+        },
+        hook_b: {
+          youtube_shorts: { title: 'SpecBench Hook B #Shorts', description: 'Body B' },
+          x: { text: 'X Hook B' },
+        },
+        hook_c: {
+          youtube_shorts: { title: 'SpecBench Hook C #Shorts', description: 'Body C' },
+          x: { text: 'X Hook C' },
+        },
+      },
+    }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(pubDir, '12a-grab-pc-screen-short', 'captions.json'),
+    JSON.stringify({
+      slug: '12a-grab-pc-screen-short',
+      title: 'Grab PC Screen in 150ms',
+      short_title: 'Grab PC Screen in 150ms #Shorts',
+      description: 'One tap phone capture over LAN.',
+      youtube_shorts: { title: 'Grab PC Screen in 150ms #Shorts', description: 'One tap phone capture over LAN.' },
+      x: { text: 'One tap phone capture over LAN.' },
+    }),
+    'utf8'
+  );
+  // Already-rendered legacy pack skipped by default unless includeRendered=true
+  fs.writeFileSync(path.join(pubDir, '01-already-published', 'captions.json'), JSON.stringify({ title: 'Old Pack', x: { text: 'Old' } }), 'utf8');
+  fs.writeFileSync(path.join(pubDir, '01-already-published', 'video-16x9.mp4'), 'stub', 'utf8');
+  fs.writeFileSync(path.join(pubDir, '01-already-published', 'video-9x16.mp4'), 'stub', 'utf8');
+
+  const store = createConfigStore(path.join(dir, 'data'));
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    collectFn: async () => ({ ...buildDemoSnapshot('1.0.0'), demoMode: false }),
+  });
+  const info = await app.listen();
+  const mutHeaders = {
+    Host: `127.0.0.1:${info.port}`,
+    'Content-Type': 'application/json',
+    'X-Pulse-Request': '1',
+  };
+
+  try {
+    // 1. First import brings in 3 multi-hook drafts + 1 unrendered pack = 4 drafts
+    const first = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/drafts/import-publish-packs',
+      headers: mutHeaders,
+      body: JSON.stringify({ publishDir: pubDir }),
+    });
+    assert.equal(first.status, 200);
+    assert.equal(first.json.packsMatched, 2);
+    assert.equal(first.json.importedCount, 4);
+    assert.equal(first.json.skippedCount, 0);
+    assert.equal(first.json.totalDrafts, 4);
+
+    // 2. Second import is 100% idempotent (0 new, 4 skipped)
+    const second = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/drafts/import-publish-packs',
+      headers: mutHeaders,
+      body: JSON.stringify({ publishDir: pubDir }),
+    });
+    assert.equal(second.status, 200);
+    assert.equal(second.json.importedCount, 0);
+    assert.equal(second.json.skippedCount, 4);
+    assert.equal(second.json.totalDrafts, 4);
+
+    // 3. includeRendered=true imports the rendered pack without duplicating the first 4
+    const third = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/drafts/import-publish-packs',
+      headers: mutHeaders,
+      body: JSON.stringify({ publishDir: pubDir, includeRendered: true }),
+    });
+    assert.equal(third.status, 200);
+    assert.equal(third.json.importedCount, 1);
+    assert.equal(third.json.skippedCount, 4);
+    assert.equal(third.json.totalDrafts, 5);
   } finally {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });

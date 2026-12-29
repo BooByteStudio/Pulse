@@ -4,7 +4,9 @@
 // Never prints raw tokens and never requests send/modify/delete Gmail scopes.
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { createConfigStore } from '../src/config-store.mjs';
 import { createOAuthSessionManager, renderCallbackHtml } from '../src/oauth-broker.mjs';
 import { GMAIL_READONLY_SCOPE } from '../src/providers/gmail.mjs';
@@ -21,17 +23,38 @@ function parseArgs(argv) {
   return out;
 }
 
-function openBrowser(url) {
+export function buildOpenBrowserCommand(url, platform = process.platform) {
+  const safeUrl = String(url || '').trim();
+  if (!/^https?:\/\//i.test(safeUrl)) {
+    throw new Error('Only http:// or https:// URLs can be opened in the browser.');
+  }
+  if (platform === 'win32') {
+    // Use PowerShell Start-Process with an env var (zero cmd.exe shell parsing so &state= is never truncated).
+    return {
+      command: 'powershell.exe',
+      args: ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:PULSE_OPEN_URL'],
+      env: { PULSE_OPEN_URL: safeUrl },
+    };
+  }
+  if (platform === 'darwin') {
+    return { command: 'open', args: [safeUrl], env: {} };
+  }
+  return { command: 'xdg-open', args: [safeUrl], env: {} };
+}
+
+export function openBrowser(url, platform = process.platform) {
   try {
-    if (process.platform === 'win32') {
-      spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
-    } else if (process.platform === 'darwin') {
-      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
-    } else {
-      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
-    }
+    const spec = buildOpenBrowserCommand(url, platform);
+    spawn(spec.command, spec.args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, ...spec.env },
+    }).unref();
+    return true;
   } catch {
     // Non-fatal; user can copy the URL from stdout
+    return false;
   }
 }
 
@@ -114,7 +137,10 @@ async function main() {
   }, 5 * 60 * 1000).unref();
 }
 
-main().catch((err) => {
-  console.error(err?.message || err);
-  process.exit(1);
-});
+const isDirectRun = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error(err?.message || err);
+    process.exit(1);
+  });
+}

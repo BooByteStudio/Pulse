@@ -85,6 +85,9 @@ export function createDefaultConfig() {
     oauth: {
       brokerUrl: '',
     },
+    publish: {
+      dir: '',
+    },
     showdown: {
       pinnedGroups: [],
     },
@@ -182,6 +185,7 @@ export function sanitizeConfig(input = {}) {
   const x = src.x && typeof src.x === 'object' ? src.x : {};
   const fn = src.funnel && typeof src.funnel === 'object' ? src.funnel : {};
   const oa = src.oauth && typeof src.oauth === 'object' ? src.oauth : {};
+  const pub = src.publish && typeof src.publish === 'object' ? src.publish : {};
   const sd = src.showdown && typeof src.showdown === 'object' ? src.showdown : {};
   const ui = src.ui && typeof src.ui === 'object' ? src.ui : {};
 
@@ -254,6 +258,9 @@ export function sanitizeConfig(input = {}) {
     },
     oauth: {
       brokerUrl: safeBrokerUrl,
+    },
+    publish: {
+      dir: cleanStr(pub.dir, 260),
     },
     showdown: {
       pinnedGroups,
@@ -345,6 +352,7 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
   const keyPath = path.join(rootDir, '.vault.key');
   const statePath = path.join(rootDir, 'state.json');
   const draftsPath = path.join(rootDir, 'drafts.json');
+  const exportsDir = path.join(rootDir, 'exports');
   const githubCachePath = path.join(rootDir, 'github-cache.json');
   const snapshotCachePath = path.join(rootDir, 'snapshot-cache.json');
 
@@ -498,6 +506,7 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
     keyPath,
     statePath,
     draftsPath,
+    exportsDir,
     githubCachePath,
     snapshotCachePath,
     loadConfig,

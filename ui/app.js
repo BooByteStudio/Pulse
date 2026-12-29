@@ -2059,6 +2059,7 @@ async function openSettingsModal() {
   $('cfgXHandle').value = c.x?.handle || '';
   $('cfgFunnelUrl').value = c.funnel?.url || '';
   $('cfgFunnelLabel').value = c.funnel?.label || 'Store & Funnel';
+  $('cfgPublishDir').value = c.publish?.dir || '';
 
   renderVaultFields();
   $('settingsModal').classList.remove('hidden');
@@ -2167,6 +2168,39 @@ function wireEvents() {
   });
 
   $('btnNewDraft').addEventListener('click', () => openDraftEditor(null));
+  $('btnImportPacks').addEventListener('click', async () => {
+    if (state.demoMode) {
+      showToast('Exit Demo Mode to import local publish packs into drafts.json.', true);
+      return;
+    }
+    const configuredDir = String(state.config?.publish?.dir || '').trim();
+    if (!configuredDir) {
+      showToast('Set your Local Publish Packs Directory in Settings first.', true);
+      openSettingsModal();
+      return;
+    }
+    const btn = $('btnImportPacks');
+    btn.disabled = true;
+    btn.textContent = 'Importing...';
+    try {
+      const res = await apiJson('/api/drafts/import-publish-packs', {
+        method: 'POST',
+        body: JSON.stringify({ publishDir: configuredDir }),
+      });
+      if (res.ok) {
+        await loadDrafts();
+        const msg = res.importedCount > 0
+          ? `Imported ${res.importedCount} drafts from ${res.packsMatched} packs (${res.skippedCount} already queued).`
+          : `All ${res.skippedCount} drafts from ${res.packsMatched} packs are already in your queue.`;
+        showToast(msg);
+      } else {
+        showToast(res.error || 'Could not import publish packs.', true);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Import Ready Packs';
+    }
+  });
   $('btnCancelDraft').addEventListener('click', () => {
     state.editingDraftId = null;
     $('draftForm').classList.add('hidden');
@@ -2407,6 +2441,38 @@ function wireEvents() {
     }
   });
 
+  $('btnBeamFlex').addEventListener('click', async () => {
+    renderFlexCanvas();
+    const canvas = $('flexCanvas');
+    const btn = $('btnBeamFlex');
+    const slug = (state.snapshot?.brandName || 'pulse').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const filename = `boobyte-pulse-${slug}-${state.flex.format}.png`;
+    const label = state.flex.headline || 'BooByte Pulse Flex Card';
+    btn.disabled = true;
+    btn.textContent = 'Beaming to Phone...';
+    try {
+      const res = await apiJson('/api/flex/beam-to-phone', {
+        method: 'POST',
+        body: JSON.stringify({
+          pngDataUrl: canvas.toDataURL('image/png'),
+          filename,
+          label,
+        }),
+      });
+      if (res.ok) {
+        $('flexStatus').textContent = res.message || 'Flex Card PNG beamed straight to your phone via BooByte Beam (:8590)!';
+        showToast('Flex Card PNG beamed to phone via BooByte Beam!');
+      } else {
+        const msg = res.error || 'Could not reach BooByte Beam (:8590).';
+        $('flexStatus').textContent = msg;
+        showToast(msg, true);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Beam PNG to Phone (Beam :8590)';
+    }
+  });
+
   // Settings & Vault modal events
   $('btnCloseSettings').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
   $('btnCancelSettings').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
@@ -2457,6 +2523,9 @@ function wireEvents() {
         funnel: {
           url: $('cfgFunnelUrl').value.trim(),
           label: $('cfgFunnelLabel').value.trim() || 'Store & Funnel',
+        },
+        publish: {
+          dir: $('cfgPublishDir').value.trim(),
         },
         ui: {
           ...(state.config?.ui || {}),
