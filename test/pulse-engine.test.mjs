@@ -24,6 +24,7 @@ import {
   GMAIL_READONLY_SCOPE,
   classifySupportEmail,
   fetchGmailSupportInbox,
+  redactOtpCodes,
 } from '../src/providers/gmail.mjs';
 import {
   classifyAssetKind,
@@ -1016,7 +1017,8 @@ test('fetchGmailSupportInbox handles unconfigured state cleanly, enforces GET-on
   assert.equal(classifySupportEmail({ from: 'noreply@microsoft.com', subject: 'Microsoft Store WDSI submission update', labelIds: ['INBOX'] }).priority, 'P0');
   assert.equal(classifySupportEmail({ from: 'editor@majorgeeks.com', subject: 'Listing review request', labelIds: ['INBOX'] }).priority, 'P1');
   assert.equal(classifySupportEmail({ from: 'builder@example.org', to: 'support@boobyte.com', subject: 'Founding Builder question', labelIds: ['INBOX'] }).priority, 'P1');
-  assert.equal(classifySupportEmail({ from: 'news@example.org', subject: 'Weekly tech roundup', labelIds: ['CATEGORY_PROMOTIONS'] }).priority, 'P2');
+  assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'SmartScreen SHA256 verification question', labelIds: ['INBOX'] }).priority, 'P2');
+  assert.equal(classifySupportEmail({ from: 'news@example.org', subject: 'Weekly tech roundup', labelIds: ['CATEGORY_PROMOTIONS'] }).priority, 'NOISE');
 
   const gmailMethods = [];
   const mockHttp = async (url, opts = {}) => {
@@ -1026,7 +1028,7 @@ test('fetchGmailSupportInbox handles unconfigured state cleanly, enforces GET-on
     if (url.includes('gmail.googleapis.com/gmail/v1/users/me/messages?')) {
       gmailMethods.push(opts.method || 'GET');
       assert.equal(url.includes('includeSpamTrash=true'), true);
-      return { ok: true, status: 200, json: { messages: [{ id: 'm_p2' }, { id: 'm_p0' }, { id: 'm_p1' }] } };
+      return { ok: true, status: 200, json: { messages: [{ id: 'm_noise' }, { id: 'm_p2' }, { id: 'm_p0' }, { id: 'm_p1' }] } };
     }
     if (url.includes('/messages/m_p0?')) {
       gmailMethods.push(opts.method || 'GET');
@@ -1066,10 +1068,25 @@ test('fetchGmailSupportInbox handles unconfigured state cleanly, enforces GET-on
         json: {
           id: 'm_p2',
           threadId: 't2',
-          labelIds: ['CATEGORY_PROMOTIONS'],
+          labelIds: ['INBOX'],
           internalDate: '1798520000000',
-          snippet: 'Cloud storage seasonal update.',
-          payload: { headers: [{ name: 'From', value: 'promo@example.org' }, { name: 'Subject', value: 'Seasonal Promo' }] },
+          snippet: 'Where do I verify the SHA256 checksum for SmartScreen?',
+          payload: { headers: [{ name: 'From', value: 'user@example.org' }, { name: 'Subject', value: 'SmartScreen SHA256 Check' }] },
+        },
+      };
+    }
+    if (url.includes('/messages/m_noise?')) {
+      gmailMethods.push(opts.method || 'GET');
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          id: 'm_noise',
+          threadId: 't3',
+          labelIds: ['CATEGORY_PROMOTIONS'],
+          internalDate: '1798530000000',
+          snippet: '931019 is your X verification code for 2026.',
+          payload: { headers: [{ name: 'From', value: 'info@x.com' }, { name: 'Subject', value: '931019 is your X verification code' }] },
         },
       };
     }
@@ -1085,14 +1102,21 @@ test('fetchGmailSupportInbox handles unconfigured state cleanly, enforces GET-on
   assert.equal(live.configured, true);
   assert.equal(live.readOnly, true);
   assert.equal(gmailMethods.every((m) => m === 'GET'), true);
-  assert.deepEqual(live.items.map((i) => i.priority), ['P0', 'P1', 'P2']);
+  assert.deepEqual(live.items.map((i) => i.priority), ['P0', 'P1', 'P2', 'NOISE']);
   assert.equal(live.items[0].folder, 'SPAM');
   assert.equal(live.counts.p0, 1);
   assert.equal(live.counts.p1, 1);
   assert.equal(live.counts.p2, 1);
+  assert.equal(live.counts.noise, 1);
   assert.equal(live.counts.spam, 1);
   assert.equal(live.counts.promotions, 1);
   assert.equal(live.counts.unread, 2);
+  // Confirm OTP digits are redacted in both subject & snippet while preserving calendar year 2026
+  const otpItem = live.items.find((i) => i.id === 'm_noise');
+  assert.equal(otpItem.subject.includes('931019'), false);
+  assert.equal(otpItem.snippet.includes('931019'), false);
+  assert.equal(otpItem.subject.includes('[REDACTED-OTP]'), true);
+  assert.equal(otpItem.snippet.includes('2026'), true);
 });
 
 test('fetchYouTube fetches moderationStatus=heldForReview comments alongside published comments when OAuth authorized', async () => {
@@ -1327,6 +1351,41 @@ test('classifySupportEmail matches BOOBYTE-SUPPORT-TEMPLATES.md 1:1 across P0, P
   assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'Govee LAN Control UDP 4002 not showing in FireFly' }).priority, 'P2');
   assert.equal(classifySupportEmail({ from: 'user@example.org', subject: 'Vox ggml-base Whisper hotkey conflict' }).priority, 'P2');
   assert.equal(classifySupportEmail({ from: 'user@example.org', to: 'support@boobyte.com', subject: 'Lost key, how do I resend key from billing portal?' }).priority, 'P2');
+});
+
+test('Gmail hardening: OTP code redaction, NOISE default fallback, CI Failure P1, and Account Security P1', () => {
+  // 1. OTP redaction strips 4-to-8-digit codes in OTP context while keeping years & non-OTP IDs intact
+  assert.equal(redactOtpCodes('931019 is your X verification code'), '[REDACTED-OTP] is your X verification code');
+  assert.equal(redactOtpCodes('Your npm one-time passcode is 482910 (valid in 2026)'), 'Your npm one-time passcode is [REDACTED-OTP] (valid in 2026)');
+  assert.equal(redactOtpCodes('Enter login code 123-456 now'), 'Enter login code [REDACTED-OTP] now');
+  assert.equal(redactOtpCodes('84729104', 'Your security code'), '[REDACTED-OTP]');
+  assert.equal(redactOtpCodes('Case #11477212 D-U-N-S update'), 'Case #11477212 D-U-N-S update');
+
+  // 2. GitHub CI failure -> P1 Engineering / CI Alert
+  const ciFail = classifySupportEmail({
+    from: 'notifications@github.com',
+    subject: '[BooByteStudio/Pulse] Run failed: CI - main (c0e9f80)',
+    snippet: 'All jobs have failed on Node 20.',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(ciFail.priority, 'P1');
+  assert.equal(ciFail.category, 'Engineering / CI Alert');
+
+  // 3. Account security changes -> P1 Account Security
+  const secNotice = classifySupportEmail({
+    from: 'support@npmjs.com',
+    subject: 'Two-factor authentication enabled on your npm account',
+    snippet: 'You enabled 2FA and generated recovery codes.',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(secNotice.priority, 'P1');
+  assert.equal(secNotice.category, 'Account Security');
+
+  // 4. Routine "Successfully published", expired OTPs, Instagram FYI, and unmatched promotions -> NOISE
+  assert.equal(classifySupportEmail({ from: 'support@npmjs.com', subject: 'Successfully published boobyte-pulse@1.0.0', labelIds: ['INBOX'] }).priority, 'NOISE');
+  assert.equal(classifySupportEmail({ from: 'info@x.com', subject: '931019 is your X verification code', labelIds: ['INBOX'] }).priority, 'NOISE');
+  assert.equal(classifySupportEmail({ from: 'noreply@mail.instagram.com', subject: 'Hi BooByte, reach more people with Instagram Business', labelIds: ['INBOX'] }).priority, 'NOISE');
+  assert.equal(classifySupportEmail({ from: 'store-news@amazon.com', subject: 'Amazon Business deals this week', labelIds: ['CATEGORY_PROMOTIONS'] }).priority, 'NOISE');
 });
 
 test('Draft Queue store handles atomic CRUD, hygiene linting, Ready Pack captions.json export, and Demo Mode', () => {

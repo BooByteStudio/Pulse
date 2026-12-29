@@ -30,7 +30,21 @@ export const PRIORITY_GMAIL_QUERY = [
   'vibehub',
 ].join(' OR ');
 
-// 1:1 parity with BOOBYTE-SUPPORT-TEMPLATES.md Section 1 (P0 -> P1 -> NOISE -> P2).
+// 1:1 parity with BOOBYTE-SUPPORT-TEMPLATES.md Section 1 (P0 -> P1 CI/Security -> NOISE OTP/Publish/Bots -> P1 -> P2 -> NOISE default).
+export const OTP_CONTEXT_RE =
+  /\b(?:verification\s+code|verify\s+code|otp|one-?time(?:\s+(?:pass)?code|\s+password)?|passcode|security\s+code|login\s+code|sign-?in\s+code|confirmation\s+code|2fa\s+code|two-?factor\s+code|auth(?:entication)?\s+code)\b/i;
+
+export function redactOtpCodes(text, extraContext = '') {
+  const raw = String(text || '');
+  if (!raw) return '';
+  const combined = `${raw}\n${String(extraContext || '')}`;
+  if (!OTP_CONTEXT_RE.test(combined)) return raw;
+  return raw.replace(/(?<![#\w-])(?:\d{3}[-\s]\d{3}|\d{4,8})(?!\w)/g, (match) => {
+    if (/^(?:19\d{2}|20\d{2})$/.test(match)) return match;
+    return '[REDACTED-OTP]';
+  });
+}
+
 const P0_ESCALATION_OVERRIDE_RE =
   /\b(?:lawyer|attorney|lawsuit|suing|chargeback|dispute|ftc|gdpr|dmca|scam|refund|credit\s+card|stolen|data\s+breach|hacked|irs)\b|\b(?:bank)\b(?=.*(?:charge|freeze|fraud|dispute|hold|unauthorized))/i;
 
@@ -70,6 +84,12 @@ const P0_RULES = [
 
 const STRIPE_DOMAIN_RE = /(?:@stripe\.com|stripe\.com)/i;
 const ROUTINE_MARKETING_RE = /(?:monthly\s+digest|webinar|newsletter|product\s+updates|upcoming\s+event|join\s+us\s+at|save\s+your\s+seat)/i;
+
+const P1_CI_FAILURE_RE = /(?:\bRun\s+failed:|workflow\s+(?:run\s+)?failed|\bci\b.*\bfailed\b|all\s+jobs\s+have\s+failed)/i;
+const P1_ACCOUNT_SECURITY_RE =
+  /(?:two-?factor\s+(?:authentication|auth)|(?:\b2fa\b\s+(?:enabled|disabled|updated|added|removed|changed|turned))|password\s+(?:was\s+)?(?:changed|reset|updated)|security\s+key\s+(?:added|removed|registered|deleted)|passkey\s+(?:added|removed|registered)|recovery\s+codes?\s+(?:generated|viewed|downloaded)|new\s+(?:device|sign-?in|login)\s+(?:detected|from))/i;
+const ROUTINE_PUBLISH_RE =
+  /(?:successfully\s+published|has\s+been\s+published\s+to\s+npm|run\s+succeeded|workflow\s+succeeded)/i;
 
 const P1_RULES = [
   { tag: 'MajorGeeks', re: /(?:@majorgeeks\.com|majorgeeks\.com|\bmajorgeeks\b)/i },
@@ -112,7 +132,7 @@ const P2_RULES = [
   { tag: 'Self-Serve Key / Billing', re: /(?:lost\s+key|missing\s+key|resend\s+key|didn't\s+get\s+my\s+key|cancel\s+subscription|billing\s+portal|licenses@boobyte\.com|support@boobyte\.com)/i },
   { tag: 'FireFly / Govee LAN', re: /(?:govee|lan\s+control|\b4002\b|2\.4\s*ghz|\bwled\b|openrgb|edge\s+zone|oled-lab|firefly)/i },
   { tag: 'Vox Whisper / Hotkey', re: /(?:ggml-base|whisper|model_not_installed|ctrl\+shift\+space|\bhotkey\b|microphone|wasapi|pocket\s+ai)/i },
-  { tag: 'VibeHub / Public Q&A', re: /(?:vibehub|boobyte|\bwinget\b|npx\s+boobyte-pulse)/i },
+  { tag: 'VibeHub / Public Q&A', re: /(?:vibehub|npx\s+boobyte-pulse|\bwinget\s+install\b|question\s+about\s+boobyte|boobyte\.com\/(?:app|pulse|joat|firefly|beam|vox))/i },
 ];
 
 let cachedGmailToken = { token: '', expiresAt: 0, keyHash: '' };
@@ -179,7 +199,41 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     };
   }
 
-  // 2. Automated Bot / Cold Pitch NOISE filter (prevent msftbot from matching winget-pkgs P1)
+  // 2. Engineering CI Failure & Account Security notices -> P1 High-Touch
+  if (P1_CI_FAILURE_RE.test(haystack)) {
+    return {
+      priority: 'P1',
+      priorityLabel: 'P1 High-Touch',
+      category: 'Engineering / CI Alert',
+      folder,
+    };
+  }
+  if (P1_ACCOUNT_SECURITY_RE.test(haystack) && !OTP_CONTEXT_RE.test(haystack)) {
+    return {
+      priority: 'P1',
+      priorityLabel: 'P1 High-Touch',
+      category: 'Account Security',
+      folder,
+    };
+  }
+
+  // 3. Routine OTP codes, "Successfully published" notices, automated bots, and cold pitches -> NOISE
+  if (OTP_CONTEXT_RE.test(haystack)) {
+    return {
+      priority: 'NOISE',
+      priorityLabel: 'Noise / Archive',
+      category: 'OTP / Verification Code',
+      folder,
+    };
+  }
+  if (ROUTINE_PUBLISH_RE.test(haystack)) {
+    return {
+      priority: 'NOISE',
+      priorityLabel: 'Noise / Archive',
+      category: 'Routine Publish Notice',
+      folder,
+    };
+  }
   for (const rule of NOISE_RULES) {
     if (rule.re.test(haystack)) {
       return {
@@ -191,7 +245,7 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     }
   }
 
-  // 3. P1 High-Touch (Draft + Founder Review)
+  // 4. P1 High-Touch (Draft + Founder Review)
   for (const rule of P1_RULES) {
     if (rule.re.test(haystack)) {
       return {
@@ -203,7 +257,7 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     }
   }
 
-  // 4. P2 Green-Zone Support Topics
+  // 5. P2 Green-Zone Support Topics
   for (const rule of P2_RULES) {
     if (rule.re.test(haystack)) {
       return {
@@ -215,20 +269,11 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     }
   }
 
-  // 5. Routine Promotions marketing without BooByte triggers -> NOISE
-  if (folder === 'PROMOTIONS' && ROUTINE_MARKETING_RE.test(haystack)) {
-    return {
-      priority: 'NOISE',
-      priorityLabel: 'Noise / Archive',
-      category: 'Marketing Promo',
-      folder,
-    };
-  }
-
+  // 6. Default Fallback -> NOISE (keeps P2 clean for real customer support & public Q&A)
   return {
-    priority: 'P2',
-    priorityLabel: 'P2 Green-Zone',
-    category: folder === 'SPAM' ? 'Spam Check' : folder === 'PROMOTIONS' ? 'Promotions' : 'General',
+    priority: 'NOISE',
+    priorityLabel: 'Noise / Archive',
+    category: folder === 'SPAM' ? 'Spam / Unmatched' : folder === 'PROMOTIONS' ? 'Promotions' : 'Automated / Unmatched',
     folder,
   };
 }
@@ -388,15 +433,18 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
     const labelIds = Array.isArray(r.json.labelIds) ? r.json.labelIds : [];
     const from = readHeader(payloadHeaders, 'From');
     const to = readHeader(payloadHeaders, 'To');
-    const subject = readHeader(payloadHeaders, 'Subject') || '(No subject)';
+    const rawSubject = readHeader(payloadHeaders, 'Subject') || '(No subject)';
     const dateHdr = readHeader(payloadHeaders, 'Date');
     const internalMs = safeNum(r.json.internalDate);
     const receivedAt = internalMs > 0
       ? new Date(internalMs).toISOString()
       : (dateHdr && Number.isFinite(Date.parse(dateHdr)) ? new Date(dateHdr).toISOString() : '');
-    const snippet = decodeHtmlEntities(r.json.snippet || '').trim().slice(0, 220);
+    const rawSnippet = decodeHtmlEntities(r.json.snippet || '').trim().slice(0, 220);
+    const otpContext = `${rawSubject}\n${rawSnippet}`;
+    const subject = redactOtpCodes(rawSubject, otpContext).slice(0, 140);
+    const snippet = redactOtpCodes(rawSnippet, otpContext).slice(0, 220);
     const unread = labelIds.includes('UNREAD');
-    const cls = classifySupportEmail({ from, to, subject, snippet, labelIds });
+    const cls = classifySupportEmail({ from, to, subject: rawSubject, snippet: rawSnippet, labelIds });
 
     return {
       uid: `gmail:${id}`,
@@ -411,7 +459,7 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
       unread,
       from,
       to,
-      subject: subject.slice(0, 140),
+      subject,
       snippet,
       receivedAt,
       url: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(id)}`,
