@@ -13,6 +13,10 @@ const PLATFORM_META = {
 const VAULT_SPEC = [
   { key: 'GITHUB_TOKEN', label: 'GitHub Personal Access Token (optional, raises limit to 5,000/hr)' },
   { key: 'YOUTUBE_DATA_API_KEY', label: 'YouTube Data API v3 Key (optional, unlocks subs & comments)' },
+  { key: 'GOOGLE_OAUTH_CLIENT_ID', label: 'Google OAuth Client ID (optional, local PKCE for YouTube & Gmail Read-Only)' },
+  { key: 'GOOGLE_OAUTH_CLIENT_SECRET', label: 'Google OAuth Client Secret (optional, for local Google PKCE)' },
+  { key: 'YOUTUBE_OAUTH_REFRESH_TOKEN', label: 'YouTube OAuth Refresh Token (optional, unlocks heldForReview comments)' },
+  { key: 'GMAIL_OAUTH_REFRESH_TOKEN', label: 'Gmail Read-Only Refresh Token (gmail.readonly ONLY, Support Inbox)' },
   { key: 'META_PAGE_ACCESS_TOKEN', label: 'Meta Page Access Token (IG Reels insights + FB Reels + replies)' },
   { key: 'TIKTOK_CLIENT_KEY', label: 'TikTok Display API Client Key' },
   { key: 'TIKTOK_CLIENT_SECRET', label: 'TikTok Display API Client Secret' },
@@ -36,6 +40,8 @@ const state = {
   dataDir: '',
   demoMode: false,
   commentFilter: 'all',
+  inboxTab: 'comments',
+  supportFilter: 'all',
   hideOwner: true,
   onboardingDismissed: false,
   flex: {
@@ -675,14 +681,189 @@ function renderFunnel(snap) {
   }
 }
 
+function updateInboxTabUi(snap) {
+  const isSupport = state.inboxTab === 'support';
+  const si = snap?.supportInbox || {};
+  const counts = si.counts || {};
+  const p0 = Number(counts.p0 || 0);
+  const totalSupport = Number(counts.total || 0);
+
+  $('btnTabComments').classList.toggle('active', !isSupport);
+  $('btnTabComments').setAttribute('aria-selected', String(!isSupport));
+  $('btnTabSupport').classList.toggle('active', isSupport);
+  $('btnTabSupport').setAttribute('aria-selected', String(isSupport));
+  $('btnTabSupport').textContent = p0 > 0
+    ? `Support Inbox (${p0} P0 | ${totalSupport})`
+    : totalSupport > 0
+      ? `Support Inbox (${totalSupport})`
+      : 'Support Inbox';
+
+  $('commentInboxView').classList.toggle('hidden', isSupport);
+  $('supportInboxView').classList.toggle('hidden', !isSupport);
+
+  if (isSupport) {
+    $('inboxPanelTitle').textContent = 'Headless Support Inbox';
+    $('inboxPanelDesc').textContent = 'Strictly read-only Gmail priority triage (Inbox, Spam, Promotions) + YouTube held-for-review comments';
+  } else {
+    $('inboxPanelTitle').textContent = 'Unified Comment Inbox';
+    $('inboxPanelDesc').textContent = 'Outside comments across connected official APIs with 1-click replies';
+  }
+}
+
+function renderSupportInbox(snap) {
+  const si = snap?.supportInbox || {
+    ok: true,
+    gmailConfigured: false,
+    youtubeHeldAuthorized: false,
+    setupHint: 'Run node scripts/oauth-gmail-readonly.mjs or click Connect Gmail (Read-Only) in Settings.',
+    counts: { total: 0, p0: 0, p1: 0, p2: 0, gmailTotal: 0, youtubeHeld: 0, spam: 0, promotions: 0, unread: 0 },
+    items: [],
+  };
+  const items = Array.isArray(si.items) ? si.items : [];
+  const counts = si.counts || {};
+  const filtersEl = $('supportFilters');
+  const body = $('supportInboxBody');
+  const meta = $('inboxMeta');
+  filtersEl.textContent = '';
+  body.textContent = '';
+
+  if (state.inboxTab === 'support') {
+    meta.textContent = '';
+    if (Number(counts.p0 || 0) > 0) meta.appendChild(el('span', { class: 'pill pill-p0 mono', text: `${counts.p0} P0` }));
+    if (Number(counts.p1 || 0) > 0) meta.appendChild(el('span', { class: 'pill pill-p1 mono', text: `${counts.p1} P1` }));
+    meta.appendChild(
+      el('span', {
+        class: si.gmailConfigured ? 'pill pill-green mono' : 'pill mono',
+        text: si.gmailConfigured ? 'GMAIL READ-ONLY' : 'GMAIL SETUP NEEDED',
+      })
+    );
+  }
+
+  const filterSpecs = [
+    ['all', 'All', items.length],
+    ['P0', 'P0 Red-Zone', Number(counts.p0 || 0)],
+    ['P1', 'P1 High-Touch', Number(counts.p1 || 0)],
+    ['P2', 'P2 Green-Zone', Number(counts.p2 || 0)],
+    ['spam', 'Spam/Promo', items.filter((i) => i.folder === 'SPAM' || i.folder === 'PROMOTIONS').length],
+    ['youtube_held', 'YT Held', Number(counts.youtubeHeld || 0)],
+  ];
+
+  for (const [key, label, cnt] of filterSpecs) {
+    filtersEl.appendChild(
+      el('button', {
+        type: 'button',
+        class: `filter-pill${state.supportFilter === key ? ' active' : ''}`,
+        text: `${label} (${cnt})`,
+        onClick: () => {
+          state.supportFilter = key;
+          renderSupportInbox(state.snapshot);
+        },
+      })
+    );
+  }
+
+  if (!si.gmailConfigured) {
+    body.appendChild(
+      el(
+        'div',
+        { class: 'unconfigured-strip' },
+        el('span', { text: si.setupHint || 'Authorize read-only Gmail (gmail.readonly) to poll Inbox, Spam, and Promotions headlessly.' }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn-sm btn-primary',
+          text: 'Connect Gmail (Read-Only)',
+          onClick: () => startOAuthConnect('gmail_readonly'),
+        })
+      )
+    );
+  } else if (si.gmailError) {
+    body.appendChild(el('div', { class: 'empty-state', text: `Gmail Read-Only warning: ${si.gmailError}` }));
+  }
+
+  const visible = items.filter((item) => {
+    if (state.supportFilter === 'all') return true;
+    if (state.supportFilter === 'spam') return item.folder === 'SPAM' || item.folder === 'PROMOTIONS';
+    if (state.supportFilter === 'youtube_held') return item.source === 'youtube_held';
+    return item.priority === state.supportFilter;
+  });
+
+  if (visible.length === 0) {
+    body.appendChild(
+      el('div', {
+        class: 'empty-state',
+        text: si.gmailConfigured
+          ? 'No matching priority support emails or held YouTube comments right now.'
+          : 'Connect Gmail (Read-Only) or YouTube OAuth to populate the Headless Support Inbox.',
+      })
+    );
+    return;
+  }
+
+  for (const item of visible) {
+    const pKey = String(item.priority || 'P2').toLowerCase();
+    const pCls = pKey === 'p0' ? 'pill-p0' : pKey === 'p1' ? 'pill-p1' : 'pill-p2';
+    const cardCls = `support-card priority-${pKey}`;
+    const href = safeHref(item.url);
+
+    body.appendChild(
+      el(
+        'div',
+        { class: cardCls },
+        el(
+          'div',
+          { class: 'comment-head' },
+          el(
+            'div',
+            { class: 'comment-author-wrap' },
+            el('span', { class: `pill ${pCls}`, text: item.priorityLabel || item.priority }),
+            el('span', { class: 'pill mono', text: item.sourceLabel || item.source }),
+            item.folder ? el('span', { class: item.folder === 'SPAM' ? 'pill pill-red' : 'pill', text: item.folder }) : null,
+            item.category ? el('span', { class: 'pill', text: item.category }) : null,
+            item.unread ? el('span', { class: 'pill pill-cyan', text: 'UNREAD' }) : null
+          ),
+          el('span', { class: 'comment-time', text: fmtRelativeTime(item.receivedAt) })
+        ),
+        el('div', { class: 'comment-author', text: item.subject || '(No subject)' }),
+        el('div', { class: 'comment-context', text: `From: ${item.from || 'Unknown'}` }),
+        el('div', { class: 'comment-text', text: item.snippet || '(No preview snippet)' }),
+        href
+          ? el('div', {}, el('a', { class: 'quick-link', href, target: '_blank', rel: 'noopener noreferrer', text: item.source === 'youtube_held' ? 'Review in YouTube Studio' : 'Open in Gmail' }))
+          : null
+      )
+    );
+  }
+}
+
+async function startOAuthConnect(provider) {
+  const statusEl = $('oauthConnectStatus');
+  if (statusEl) statusEl.textContent = `Starting ${provider} loopback PKCE flow...`;
+  const res = await apiJson('/api/oauth/start', {
+    method: 'POST',
+    body: JSON.stringify({ provider }),
+  });
+  if (!res.ok || !res.authUrl) {
+    const errText = res.error || 'Could not start OAuth flow.';
+    if (statusEl) statusEl.textContent = errText;
+    showToast(errText, true);
+    return;
+  }
+  const modeLabel = res.mode === 'local_pkce' ? 'Direct Local PKCE' : 'Stateless boobyte.com/pulse/oauth Broker';
+  if (statusEl) {
+    statusEl.textContent = `Opened ${res.label} (${modeLabel}, scope: ${res.scope}). Complete consent in the new tab; tokens save straight to your local vault.`;
+  }
+  window.open(res.authUrl, '_blank', 'noopener,noreferrer');
+  showToast(`Opened ${res.label} OAuth flow.`);
+}
+
 function renderInbox(snap) {
+  updateInboxTabUi(snap);
   const comments = Array.isArray(snap.comments) ? snap.comments : [];
   const filtersEl = $('inboxFilters');
   const body = $('inboxBody');
   const meta = $('inboxMeta');
   filtersEl.textContent = '';
   body.textContent = '';
-  meta.textContent = '';
+  if (state.inboxTab === 'comments') meta.textContent = '';
 
   const filteredByOwner = state.hideOwner ? comments.filter((c) => !c.isOwner) : comments;
   const counts = { all: filteredByOwner.length, youtube: 0, instagram: 0, facebook: 0, x: 0 };
@@ -694,12 +875,14 @@ function renderInbox(snap) {
     ? filteredByOwner
     : filteredByOwner.filter((c) => c.platform === state.commentFilter);
 
-  meta.appendChild(
-    el('span', {
-      class: 'pill mono',
-      text: state.commentFilter === 'all' ? `${visible.length} Showing` : `${visible.length} of ${counts.all} Showing`,
-    })
-  );
+  if (state.inboxTab === 'comments') {
+    meta.appendChild(
+      el('span', {
+        class: 'pill mono',
+        text: state.commentFilter === 'all' ? `${visible.length} Showing` : `${visible.length} of ${counts.all} Showing`,
+      })
+    );
+  }
 
   for (const key of ['all', 'youtube', 'instagram', 'facebook', 'x']) {
     const label = key === 'all' ? 'All' : PLATFORM_META[key].label;
@@ -739,6 +922,7 @@ function renderInbox(snap) {
           { class: 'comment-author-wrap' },
           el('span', { class: `pill ${pm.pill}`, text: pm.short || pm.label }),
           el('span', { class: 'comment-author', text: c.author || 'Unknown' }),
+          c.heldForReview ? el('span', { class: 'pill pill-p1', text: 'HELD REVIEW' }) : null,
           c.isNew ? el('span', { class: 'pill pill-cyan', text: 'NEW' }) : null,
           c.isOwner ? el('span', { class: 'pill', text: 'YOU' }) : null
         ),
@@ -943,6 +1127,7 @@ function renderAll(snap) {
   renderReleasesAndPackages(snap);
   renderFunnel(snap);
   renderInbox(snap);
+  renderSupportInbox(snap);
   renderPlatforms(snap);
 
   if (snap.needsOnboarding && !snap.demoMode && !state.onboardingDismissed) {
@@ -1614,6 +1799,24 @@ function wireEvents() {
     state.hideOwner = ev.target.checked;
     if (state.snapshot) renderInbox(state.snapshot);
   });
+
+  $('btnTabComments').addEventListener('click', () => {
+    state.inboxTab = 'comments';
+    if (state.snapshot) {
+      renderInbox(state.snapshot);
+      renderSupportInbox(state.snapshot);
+    }
+  });
+  $('btnTabSupport').addEventListener('click', () => {
+    state.inboxTab = 'support';
+    if (state.snapshot) {
+      renderInbox(state.snapshot);
+      renderSupportInbox(state.snapshot);
+    }
+  });
+
+  $('btnOAuthYoutube').addEventListener('click', () => startOAuthConnect('youtube'));
+  $('btnOAuthGmail').addEventListener('click', () => startOAuthConnect('gmail_readonly'));
 
   // Onboarding modal events
   $('btnCloseOnboarding').addEventListener('click', () => {

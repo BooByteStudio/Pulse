@@ -1216,6 +1216,74 @@ textarea {
   min-height: 68px;
 }
 
+.inbox-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.support-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.support-card.priority-p0 {
+  border-color: rgba(255, 77, 94, 0.55);
+  border-left: 3px solid var(--red);
+}
+
+.support-card.priority-p1 {
+  border-color: rgba(255, 176, 32, 0.5);
+  border-left: 3px solid var(--gold);
+}
+
+.support-card.priority-p2 {
+  border-left: 3px solid var(--green);
+}
+
+.pill-p0 {
+  border-color: rgba(255, 77, 94, 0.65);
+  background: rgba(255, 77, 94, 0.14);
+  color: var(--red);
+}
+
+.pill-p1 {
+  border-color: rgba(255, 176, 32, 0.6);
+  background: rgba(255, 176, 32, 0.14);
+  color: var(--gold);
+}
+
+.pill-p2 {
+  border-color: rgba(34, 229, 138, 0.5);
+  background: rgba(34, 229, 138, 0.12);
+  color: var(--green);
+}
+
+.oauth-connect-box {
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.oauth-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.oauth-result-panel {
+  max-width: 640px;
+  margin: 48px auto;
+}
+
 .seg-btn {
   padding: 7px 10px;
   border-radius: var(--radius-sm);

@@ -9,6 +9,14 @@ import process from 'node:process';
 export const CREDENTIAL_KEYS = [
   'GITHUB_TOKEN',
   'YOUTUBE_DATA_API_KEY',
+  'GOOGLE_OAUTH_CLIENT_ID',
+  'GOOGLE_OAUTH_CLIENT_SECRET',
+  'YOUTUBE_OAUTH_REFRESH_TOKEN',
+  'YOUTUBE_OAUTH_ACCESS_TOKEN',
+  'GMAIL_OAUTH_CLIENT_ID',
+  'GMAIL_OAUTH_CLIENT_SECRET',
+  'GMAIL_OAUTH_REFRESH_TOKEN',
+  'GMAIL_OAUTH_ACCESS_TOKEN',
   'META_PAGE_ACCESS_TOKEN',
   'TIKTOK_CLIENT_KEY',
   'TIKTOK_CLIENT_SECRET',
@@ -73,6 +81,9 @@ export function createDefaultConfig() {
     funnel: {
       url: '',
       label: 'Store & Funnel',
+    },
+    oauth: {
+      brokerUrl: '',
     },
     showdown: {
       pinnedGroups: [],
@@ -170,6 +181,7 @@ export function sanitizeConfig(input = {}) {
   const tt = src.tiktok && typeof src.tiktok === 'object' ? src.tiktok : {};
   const x = src.x && typeof src.x === 'object' ? src.x : {};
   const fn = src.funnel && typeof src.funnel === 'object' ? src.funnel : {};
+  const oa = src.oauth && typeof src.oauth === 'object' ? src.oauth : {};
   const sd = src.showdown && typeof src.showdown === 'object' ? src.showdown : {};
   const ui = src.ui && typeof src.ui === 'object' ? src.ui : {};
 
@@ -187,6 +199,8 @@ export function sanitizeConfig(input = {}) {
 
   const rawFunnelUrl = cleanStr(fn.url, 300);
   const safeFunnelUrl = /^https?:\/\//i.test(rawFunnelUrl) ? rawFunnelUrl : '';
+  const rawBrokerUrl = cleanStr(oa.brokerUrl, 300);
+  const safeBrokerUrl = /^https:\/\//i.test(rawBrokerUrl) ? rawBrokerUrl.replace(/\/+$/, '') : '';
   const rawFbUrl = cleanStr(meta.fbPageUrl, 300);
   const safeFbUrl = /^https?:\/\//i.test(rawFbUrl) ? rawFbUrl : '';
 
@@ -237,6 +251,9 @@ export function sanitizeConfig(input = {}) {
     funnel: {
       url: safeFunnelUrl,
       label: cleanStr(fn.label, 60) || def.funnel.label,
+    },
+    oauth: {
+      brokerUrl: safeBrokerUrl,
     },
     showdown: {
       pinnedGroups,

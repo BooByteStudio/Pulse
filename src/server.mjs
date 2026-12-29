@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConfigStore } from './config-store.mjs';
+import { createOAuthSessionManager, renderCallbackHtml } from './oauth-broker.mjs';
 import {
   PULSE_VERSION,
   collectSnapshot,
@@ -74,6 +75,7 @@ export function createPulseServer({
   store = createConfigStore(),
   demoMode = false,
   collectFn = collectSnapshot,
+  oauthHttp = undefined,
   onShutdown = null,
 } = {}) {
   const host = '127.0.0.1';
@@ -84,6 +86,12 @@ export function createPulseServer({
   });
 
   let activePort = port;
+  const oauth = createOAuthSessionManager({
+    store,
+    getCallbackUrl: () => `http://127.0.0.1:${activePort}/oauth/callback`,
+    http: oauthHttp,
+    onVaultUpdated: () => cache.invalidate(),
+  });
 
   const server = http.createServer(async (req, res) => {
     const allowedHosts = new Set([`127.0.0.1:${activePort}`, `localhost:${activePort}`]);
@@ -216,6 +224,70 @@ export function createPulseServer({
         const force = url.searchParams.get('refresh') === '1';
         const snap = await cache.getSnapshot({ force });
         return sendJson(res, snap);
+      }
+
+      if (method === 'POST' && url.pathname === '/api/refresh') {
+        const snap = await cache.getSnapshot({ force: true });
+        return sendJson(res, {
+          ok: Boolean(snap?.ok),
+          refreshedAt: snap?.checkedAt || new Date().toISOString(),
+          snapshot: snap,
+        });
+      }
+
+      if (method === 'GET' && url.pathname === '/api/inbox') {
+        const force = url.searchParams.get('refresh') === '1';
+        const snap = await cache.getSnapshot({ force });
+        const supportInbox = snap.supportInbox || {
+          ok: true,
+          readOnly: true,
+          gmailConfigured: false,
+          gmailError: '',
+          youtubeHeldAuthorized: false,
+          youtubeHeldStatus: 'oauth_required',
+          setupHint: 'Run node scripts/oauth-gmail-readonly.mjs or click Connect Gmail (Read-Only) in Settings.',
+          counts: { total: 0, p0: 0, p1: 0, p2: 0, gmailTotal: 0, youtubeHeld: 0, spam: 0, promotions: 0, unread: 0 },
+          items: [],
+        };
+        return sendJson(res, {
+          ok: true,
+          demoMode: Boolean(snap.demoMode),
+          checkedAt: snap.checkedAt || new Date().toISOString(),
+          supportInbox,
+          comments: Array.isArray(snap.comments) ? snap.comments : [],
+        });
+      }
+
+      if (method === 'POST' && url.pathname === '/api/oauth/start') {
+        const body = await readJsonBody(req);
+        if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
+        if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        const flow = oauth.startFlow({ provider: body.provider });
+        return sendJson(res, {
+          ok: true,
+          provider: flow.provider,
+          label: flow.label,
+          mode: flow.mode,
+          scope: flow.scope,
+          callbackUrl: flow.callbackUrl,
+          authUrl: flow.authUrl,
+        });
+      }
+
+      if (method === 'GET' && url.pathname === '/oauth/callback') {
+        const result = await oauth.handleCallback({ searchParams: url.searchParams });
+        const html = renderCallbackHtml({
+          ok: result.ok,
+          title: result.title,
+          message: result.message,
+          dashboardUrl: `http://127.0.0.1:${activePort}/`,
+        });
+        res.writeHead(result.status, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(html);
       }
 
       if (method === 'POST' && url.pathname === '/api/mark-seen') {

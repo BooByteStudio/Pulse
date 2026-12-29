@@ -123,19 +123,32 @@
       <article class="panel">
         <div class="panel-head">
           <div class="panel-title-wrap">
-            <h2 class="panel-title">Unified Comment Inbox</h2>
-            <div class="panel-desc">Outside comments across connected official APIs with 1-click replies</div>
+            <h2 id="inboxPanelTitle" class="panel-title">Unified Comment Inbox</h2>
+            <div id="inboxPanelDesc" class="panel-desc">Outside comments across connected official APIs with 1-click replies</div>
           </div>
           <div id="inboxMeta" class="panel-meta"></div>
         </div>
-        <div class="filter-bar">
-          <div id="inboxFilters" class="filter-pills"></div>
-          <label class="toggle-label">
-            <input id="chkHideOwner" type="checkbox" checked>
-            Hide own replies
-          </label>
+        <div class="inbox-tabs" role="tablist" aria-label="Inbox Mode">
+          <button id="btnTabComments" type="button" class="seg-btn active" role="tab" aria-selected="true">Comment Inbox</button>
+          <button id="btnTabSupport" type="button" class="seg-btn" role="tab" aria-selected="false">Support Inbox</button>
         </div>
-        <div id="inboxBody" class="comment-list"></div>
+        <div id="commentInboxView">
+          <div class="filter-bar">
+            <div id="inboxFilters" class="filter-pills"></div>
+            <label class="toggle-label">
+              <input id="chkHideOwner" type="checkbox" checked>
+              Hide own replies
+            </label>
+          </div>
+          <div id="inboxBody" class="comment-list"></div>
+        </div>
+        <div id="supportInboxView" class="hidden">
+          <div class="filter-bar">
+            <div id="supportFilters" class="filter-pills"></div>
+            <span class="pill mono">READ-ONLY</span>
+          </div>
+          <div id="supportInboxBody" class="comment-list"></div>
+        </div>
       </article>
 
       <article class="panel">
@@ -383,6 +396,15 @@
         <div class="field">
           <label for="cfgFunnelLabel">Funnel Section Title</label>
           <input id="cfgFunnelLabel" class="input" type="text" placeholder="Store &amp; Funnel">
+        </div>
+
+        <div class="field full section-divider">2-Click Stateless OAuth Connect (Optional, 127.0.0.1 PKCE)</div>
+        <div class="field full oauth-connect-box">
+          <div class="oauth-connect-actions">
+            <button id="btnOAuthYoutube" type="button" class="btn btn-sm btn-primary">Connect YouTube</button>
+            <button id="btnOAuthGmail" type="button" class="btn btn-sm">Connect Gmail (Read-Only)</button>
+          </div>
+          <div id="oauthConnectStatus" class="field-hint">Uses local PKCE if Google OAuth Client ID is saved below, or stateless boobyte.com/pulse/oauth handoff. Tokens stay strictly in your encrypted local vault; BYOK keys below remain 100% supported.</div>
         </div>
 
         <div class="field full section-divider">Encrypted Local Credential Vault (AES-256-GCM + OS Key Protection)</div>

@@ -14,6 +14,11 @@ import { httpRequest } from '../src/http-client.mjs';
 import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
 import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
 import {
+  GMAIL_READONLY_SCOPE,
+  classifySupportEmail,
+  fetchGmailSupportInbox,
+} from '../src/providers/gmail.mjs';
+import {
   classifyAssetKind,
   estimateHumanInstalls,
   fetchGitHub,
@@ -983,6 +988,301 @@ test('Milestone Flex Card presets and share/badge snippets generate live boobyte
   assert.match(badgeSnippet, /https:\/\/boobyte\.com\/pulse/);
   assert.match(badgeSnippet, /https:\/\/vibehub\.boobyte\.com/);
   assert.equal(/[\u2013\u2014]/.test(badgeSnippet), false);
+});
+
+test('fetchGmailSupportInbox handles unconfigured state cleanly, enforces GET-only Gmail API, and classifies P0/P1/P2 across Inbox, Spam, and Promotions', async () => {
+  let calledUnconfigured = false;
+  const unconf = await fetchGmailSupportInbox({}, {}, { http: async () => { calledUnconfigured = true; return { ok: true, status: 200, json: {} }; } });
+  assert.equal(unconf.ok, true);
+  assert.equal(unconf.configured, false);
+  assert.equal(unconf.readOnly, true);
+  assert.equal(unconf.scope, GMAIL_READONLY_SCOPE);
+  assert.equal(calledUnconfigured, false);
+  assert.ok(unconf.setupHint.includes('oauth-gmail-readonly.mjs'));
+
+  assert.equal(classifySupportEmail({ from: 'verify@iresearch.dnb.com', subject: 'TruePic D-U-N-S check', labelIds: ['SPAM'] }).priority, 'P0');
+  assert.equal(classifySupportEmail({ from: 'noreply@microsoft.com', subject: 'Microsoft Store WDSI submission update', labelIds: ['INBOX'] }).priority, 'P0');
+  assert.equal(classifySupportEmail({ from: 'editor@majorgeeks.com', subject: 'Listing review request', labelIds: ['INBOX'] }).priority, 'P1');
+  assert.equal(classifySupportEmail({ from: 'builder@example.org', to: 'support@boobyte.com', subject: 'Founding Builder question', labelIds: ['INBOX'] }).priority, 'P1');
+  assert.equal(classifySupportEmail({ from: 'news@example.org', subject: 'Weekly tech roundup', labelIds: ['CATEGORY_PROMOTIONS'] }).priority, 'P2');
+
+  const gmailMethods = [];
+  const mockHttp = async (url, opts = {}) => {
+    if (url.includes('oauth2.googleapis.com/token')) {
+      return { ok: true, status: 200, json: { access_token: 'gm_ro_tok', expires_in: 3600 } };
+    }
+    if (url.includes('gmail.googleapis.com/gmail/v1/users/me/messages?')) {
+      gmailMethods.push(opts.method || 'GET');
+      assert.equal(url.includes('includeSpamTrash=true'), true);
+      return { ok: true, status: 200, json: { messages: [{ id: 'm_p2' }, { id: 'm_p0' }, { id: 'm_p1' }] } };
+    }
+    if (url.includes('/messages/m_p0?')) {
+      gmailMethods.push(opts.method || 'GET');
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          id: 'm_p0',
+          threadId: 't0',
+          labelIds: ['SPAM', 'UNREAD'],
+          internalDate: '1798500000000',
+          snippet: 'Complete your TruePic verification for D-U-N-S.',
+          payload: { headers: [{ name: 'From', value: 'research@iresearch.dnb.com' }, { name: 'Subject', value: 'D&B TruePic Verification' }] },
+        },
+      };
+    }
+    if (url.includes('/messages/m_p1?')) {
+      gmailMethods.push(opts.method || 'GET');
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          id: 'm_p1',
+          threadId: 't1',
+          labelIds: ['INBOX', 'UNREAD'],
+          internalDate: '1798510000000',
+          snippet: 'We would love to feature BooByte Pulse in Console.dev.',
+          payload: { headers: [{ name: 'From', value: 'team@console.dev' }, { name: 'Subject', value: 'Console.dev Feature' }] },
+        },
+      };
+    }
+    if (url.includes('/messages/m_p2?')) {
+      gmailMethods.push(opts.method || 'GET');
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          id: 'm_p2',
+          threadId: 't2',
+          labelIds: ['CATEGORY_PROMOTIONS'],
+          internalDate: '1798520000000',
+          snippet: 'Cloud storage seasonal update.',
+          payload: { headers: [{ name: 'From', value: 'promo@example.org' }, { name: 'Subject', value: 'Seasonal Promo' }] },
+        },
+      };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const live = await fetchGmailSupportInbox(
+    {},
+    { GOOGLE_OAUTH_CLIENT_ID: 'cid', GMAIL_OAUTH_REFRESH_TOKEN: 'rtok' },
+    { http: mockHttp }
+  );
+  assert.equal(live.ok, true);
+  assert.equal(live.configured, true);
+  assert.equal(live.readOnly, true);
+  assert.equal(gmailMethods.every((m) => m === 'GET'), true);
+  assert.deepEqual(live.items.map((i) => i.priority), ['P0', 'P1', 'P2']);
+  assert.equal(live.items[0].folder, 'SPAM');
+  assert.equal(live.counts.p0, 1);
+  assert.equal(live.counts.p1, 1);
+  assert.equal(live.counts.p2, 1);
+  assert.equal(live.counts.spam, 1);
+  assert.equal(live.counts.promotions, 1);
+  assert.equal(live.counts.unread, 2);
+});
+
+test('fetchYouTube fetches moderationStatus=heldForReview comments alongside published comments when OAuth authorized', async () => {
+  const mockHttp = async (url, opts = {}) => {
+    if (url.includes('/youtube/v3/channels?')) {
+      return { ok: true, status: 200, json: { items: [{ id: 'UC_TEST_CHANNEL_1234567890', snippet: { customUrl: '@testch' }, statistics: { subscriberCount: '250', viewCount: '1200' }, contentDetails: { relatedPlaylists: { uploads: 'UU_TEST' } } }] } };
+    }
+    if (url.includes('/youtube/v3/playlistItems?')) {
+      return { ok: true, status: 200, json: { items: [{ snippet: { title: 'Pulse Launch', publishedAt: '2026-12-28T00:00:00Z', resourceId: { videoId: 'vid1' } } }] } };
+    }
+    if (url.includes('/youtube/v3/videos?')) {
+      return { ok: true, status: 200, json: { items: [{ id: 'vid1', statistics: { viewCount: '500', likeCount: '20', commentCount: '2' }, contentDetails: { duration: 'PT2M' } }] } };
+    }
+    if (url.includes('moderationStatus=heldForReview')) {
+      assert.equal(opts.headers?.Authorization, 'Bearer yt_oauth_tok');
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          items: [{
+            snippet: {
+              videoId: 'vid1',
+              topLevelComment: {
+                id: 'c_held_1',
+                snippet: { videoId: 'vid1', authorDisplayName: 'LinkPoster', textOriginal: 'Check my GitHub fork!', publishedAt: '2026-12-29T01:00:00Z' },
+              },
+            },
+          }],
+        },
+      };
+    }
+    if (url.includes('/youtube/v3/commentThreads?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          items: [{
+            snippet: {
+              videoId: 'vid1',
+              topLevelComment: {
+                id: 'c_pub_1',
+                snippet: { videoId: 'vid1', authorDisplayName: 'Viewer1', textOriginal: 'Super clean!', publishedAt: '2026-12-29T00:00:00Z' },
+              },
+            },
+          }],
+        },
+      };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const res = await fetchYouTube(
+    { youtube: { channelId: 'UC_TEST_CHANNEL_1234567890' } },
+    { YOUTUBE_DATA_API_KEY: 'yt_key', YOUTUBE_OAUTH_ACCESS_TOKEN: 'yt_oauth_tok' },
+    { http: mockHttp }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.heldCommentsAuthorized, true);
+  assert.equal(res.heldComments.length, 1);
+  assert.equal(res.heldComments[0].heldForReview, true);
+  assert.equal(res.heldComments[0].moderationStatus, 'heldForReview');
+  assert.equal(res.comments.length, 2);
+  assert.equal(res.stats.heldForReview, 1);
+});
+
+test('server supports GET /api/inbox, POST /api/refresh, and strict loopback OAuth PKCE start/callback with single-use state', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  store.writeSecrets({ GOOGLE_OAUTH_CLIENT_ID: 'google_cid_123', GOOGLE_OAUTH_CLIENT_SECRET: 'google_sec_456' });
+
+  let collectCalls = 0;
+  let tokenExchangeBody = '';
+  const mockOAuthHttp = async (url, opts = {}) => {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      tokenExchangeBody = String(opts.body || '');
+      return {
+        ok: true,
+        status: 200,
+        json: { access_token: 'gmail_live_access_secret', refresh_token: 'gmail_live_refresh_secret', expires_in: 3600 },
+      };
+    }
+    return { ok: false, status: 404, json: null };
+  };
+
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    oauthHttp: mockOAuthHttp,
+    collectFn: async () => {
+      collectCalls += 1;
+      return { ...buildDemoSnapshot('1.0.0'), demoMode: false };
+    },
+  });
+  const info = await app.listen();
+  const mutHeaders = {
+    Host: `127.0.0.1:${info.port}`,
+    'Content-Type': 'application/json',
+    'X-Pulse-Request': '1',
+  };
+
+  try {
+    // 1. GET /api/inbox returns 200 with supportInbox + comments
+    const inboxRes = await rawHttp({ port: info.port, reqPath: '/api/inbox', headers: { Host: `127.0.0.1:${info.port}` } });
+    assert.equal(inboxRes.status, 200);
+    assert.equal(inboxRes.json.ok, true);
+    assert.equal(inboxRes.json.supportInbox.readOnly, true);
+    assert.ok(Array.isArray(inboxRes.json.supportInbox.items));
+
+    // 2. POST /api/refresh enforces CSRF and forces a fresh snapshot
+    const badRefresh = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/refresh',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(badRefresh.status, 403);
+
+    const beforeCalls = collectCalls;
+    const okRefresh = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/refresh',
+      headers: mutHeaders,
+      body: '{}',
+    });
+    assert.equal(okRefresh.status, 200);
+    assert.equal(okRefresh.json.ok, true);
+    assert.equal(collectCalls, beforeCalls + 1);
+
+    // 3. POST /api/oauth/start builds strictly read-only PKCE S256 URL for gmail_readonly
+    const startRes = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/oauth/start',
+      headers: mutHeaders,
+      body: JSON.stringify({ provider: 'gmail_readonly' }),
+    });
+    assert.equal(startRes.status, 200);
+    assert.equal(startRes.json.mode, 'local_pkce');
+    assert.equal(startRes.json.scope, GMAIL_READONLY_SCOPE);
+    const authUrlObj = new URL(startRes.json.authUrl);
+    assert.equal(authUrlObj.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(authUrlObj.searchParams.get('scope'), GMAIL_READONLY_SCOPE);
+    const state = authUrlObj.searchParams.get('state');
+    assert.ok(state && state.length >= 20);
+
+    // 4. Non-loopback Host on /oauth/callback rejected with 403
+    const evilCb = await rawHttp({
+      port: info.port,
+      reqPath: `/oauth/callback?state=${encodeURIComponent(state)}&code=abc`,
+      headers: { Host: 'evil.example' },
+    });
+    assert.equal(evilCb.status, 403);
+
+    // 5. Invalid state rejected with 400
+    const badStateCb = await rawHttp({
+      port: info.port,
+      reqPath: '/oauth/callback?state=forged_state&code=abc',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(badStateCb.status, 400);
+
+    // 6. Valid callback exchanges PKCE code into vault without leaking tokens in HTML, strict CSP preserved
+    const okCb = await rawHttp({
+      port: info.port,
+      reqPath: `/oauth/callback?state=${encodeURIComponent(state)}&code=auth_code_777`,
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(okCb.status, 200);
+    assert.match(String(okCb.headers['content-security-policy']), /script-src 'self'/);
+    assert.equal(okCb.text.includes('gmail_live_refresh_secret'), false);
+    assert.equal(okCb.text.includes('gmail_live_access_secret'), false);
+    assert.equal(/<script|style="/i.test(okCb.text), false);
+    assert.match(tokenExchangeBody, /code_verifier=/);
+    assert.equal(store.readSecrets().GMAIL_OAUTH_REFRESH_TOKEN, 'gmail_live_refresh_secret');
+
+    // 7. Single-use state replay rejected with 400
+    const replayCb = await rawHttp({
+      port: info.port,
+      reqPath: `/oauth/callback?state=${encodeURIComponent(state)}&code=auth_code_777`,
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(replayCb.status, 400);
+
+    // 8. Without local client ID, /api/oauth/start falls back to stateless boobyte.com/pulse/oauth broker
+    store.writeSecrets({ GOOGLE_OAUTH_CLIENT_ID: '', GOOGLE_OAUTH_CLIENT_SECRET: '' });
+    const brokerStart = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/oauth/start',
+      headers: mutHeaders,
+      body: JSON.stringify({ provider: 'youtube' }),
+    });
+    assert.equal(brokerStart.status, 200);
+    assert.equal(brokerStart.json.mode, 'stateless_broker');
+    assert.match(brokerStart.json.authUrl, /^https:\/\/boobyte\.com\/pulse\/oauth\/youtube\/start\?/);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('CLI entrypoint uses LF line endings for macOS/Linux npx compatibility', () => {

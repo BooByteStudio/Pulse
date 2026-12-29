@@ -8,6 +8,7 @@ import { fetchYouTube } from './providers/youtube.mjs';
 import { fetchInstagram, fetchFacebook } from './providers/meta.mjs';
 import { fetchTikTok } from './providers/tiktok.mjs';
 import { fetchX, getXAccessToken } from './providers/x.mjs';
+import { fetchGmailSupportInbox } from './providers/gmail.mjs';
 import { fetchCustomFunnel } from './providers/custom-funnel.mjs';
 import { buildVideoShowdown } from './video-showdown.mjs';
 import { buildDemoSnapshot } from './demo-data.mjs';
@@ -127,7 +128,7 @@ export async function collectSnapshot({
   const seenSet = new Set(Array.isArray(prevState?.seenCommentIds) ? prevState.seenCommentIds : []);
   const timeoutMs = safeNum(sourceTimeoutMs) || DEFAULT_SOURCE_TIMEOUT_MS;
 
-  const [ghRes, pkgRes, ytRes, igRes, fbRes, ttRes, xRes] = await Promise.allSettled([
+  const [ghRes, pkgRes, ytRes, igRes, fbRes, ttRes, xRes, gmailRes] = await Promise.allSettled([
     withSourceTimeout(
       fetchGitHub(config, secrets, {
         http,
@@ -140,11 +141,12 @@ export async function collectSnapshot({
       'GitHub Releases'
     ),
     withSourceTimeout(fetchPackages(config, { http, timeoutMs }), timeoutMs, 'Package Registries'),
-    withSourceTimeout(fetchYouTube(config, secrets, { http, timeoutMs }), timeoutMs, 'YouTube'),
+    withSourceTimeout(fetchYouTube(config, secrets, { http, persistSecret, timeoutMs }), timeoutMs, 'YouTube'),
     withSourceTimeout(fetchInstagram(config, secrets, { http, timeoutMs }), timeoutMs, 'Instagram'),
     withSourceTimeout(fetchFacebook(config, secrets, { http, timeoutMs }), timeoutMs, 'Facebook Page'),
     withSourceTimeout(fetchTikTok(config, secrets, { http, persistSecret, timeoutMs }), timeoutMs, 'TikTok'),
     withSourceTimeout(fetchX(config, secrets, { http, persistSecret, timeoutMs }), timeoutMs, 'X / Twitter'),
+    withSourceTimeout(fetchGmailSupportInbox(config, secrets, { http, persistSecret, timeoutMs }), timeoutMs, 'Gmail Support Inbox'),
   ]);
 
   const unpack = (res, label) => {
@@ -169,6 +171,19 @@ export async function collectSnapshot({
   const facebook = unpack(fbRes, 'Facebook Page');
   const tiktok = unpack(ttRes, 'TikTok');
   const x = unpack(xRes, 'X / Twitter');
+  const gmail = gmailRes.status === 'fulfilled'
+    ? gmailRes.value
+    : {
+        ok: false,
+        configured: Boolean(secrets.GMAIL_OAUTH_REFRESH_TOKEN || secrets.GMAIL_OAUTH_ACCESS_TOKEN),
+        readOnly: true,
+        scope: 'https://www.googleapis.com/auth/gmail.readonly',
+        label: 'Support Inbox (Gmail Read-Only)',
+        error: gmailRes.reason?.message || 'Gmail request failed',
+        setupHint: 'Run node scripts/oauth-gmail-readonly.mjs or click Connect Gmail (Read-Only) in Settings to authorize gmail.readonly into your encrypted local vault.',
+        counts: { total: 0, p0: 0, p1: 0, p2: 0, spam: 0, promotions: 0, unread: 0 },
+        items: [],
+      };
 
   // Persist newly resolved YouTube channelId or auto-discovered Meta IDs so future refreshes skip extra lookups
   if (store && !configOverride) {
@@ -329,6 +344,53 @@ export async function collectSnapshot({
     quickLinks.push({ label: 'X Notifications', url: 'https://x.com/notifications' });
   }
 
+  const ytHeldItems = (youtube.heldComments || []).map((hc) => ({
+    uid: `yt_held:${hc.id}`,
+    id: hc.id,
+    source: 'youtube_held',
+    sourceLabel: 'YouTube Held',
+    priority: 'P1',
+    priorityLabel: 'P1 High-Touch',
+    category: 'YouTube Moderation',
+    folder: 'HELD',
+    unread: true,
+    from: hc.author || 'Viewer',
+    subject: `Held comment on ${hc.postTitle || 'YouTube Video'}`,
+    snippet: String(hc.text || '').slice(0, 220),
+    receivedAt: hc.createdAt || '',
+    url: hc.postUrl || youtube.heldUrl || 'https://studio.youtube.com',
+  }));
+
+  const priorityOrder = { P0: 0, P1: 1, P2: 2 };
+  const supportItems = [...(gmail.items || []), ...ytHeldItems].sort((a, b) => {
+    const pa = priorityOrder[a.priority] ?? 9;
+    const pb = priorityOrder[b.priority] ?? 9;
+    if (pa !== pb) return pa - pb;
+    return safeTime(b.receivedAt) - safeTime(a.receivedAt);
+  });
+
+  const supportInbox = {
+    ok: Boolean(gmail.ok),
+    readOnly: true,
+    gmailConfigured: Boolean(gmail.configured),
+    gmailError: gmail.error || '',
+    youtubeHeldAuthorized: Boolean(youtube.heldCommentsAuthorized),
+    youtubeHeldStatus: youtube.heldCommentsStatus || 'oauth_required',
+    setupHint: gmail.setupHint || '',
+    counts: {
+      total: supportItems.length,
+      p0: supportItems.filter((i) => i.priority === 'P0').length,
+      p1: supportItems.filter((i) => i.priority === 'P1').length,
+      p2: supportItems.filter((i) => i.priority === 'P2').length,
+      gmailTotal: (gmail.items || []).length,
+      youtubeHeld: ytHeldItems.length,
+      spam: supportItems.filter((i) => i.folder === 'SPAM').length,
+      promotions: supportItems.filter((i) => i.folder === 'PROMOTIONS').length,
+      unread: supportItems.filter((i) => i.unread).length,
+    },
+    items: supportItems,
+  };
+
   return {
     ok: true,
     demoMode: false,
@@ -347,6 +409,7 @@ export async function collectSnapshot({
     funnel,
     showdown,
     comments: allComments,
+    supportInbox,
     quickLinks,
   };
 }

@@ -1,5 +1,102 @@
-// YouTube channel provider supporting public Atom feeds (@handle resolution) and Data API v3.
+// YouTube channel provider supporting public Atom feeds (@handle resolution), Data API v3, and OAuth heldForReview comments.
 import { httpRequest, safeNum } from '../http-client.mjs';
+
+let cachedYouTubeOAuth = { token: '', expiresAt: 0, keyHash: '' };
+let youtubeRefreshInFlight = null;
+
+async function getYouTubeOAuthToken(secrets = {}, { http, persistSecret, timeoutMs }) {
+  const staticTok = String(secrets.YOUTUBE_OAUTH_ACCESS_TOKEN || '').trim();
+  const refreshToken = String(secrets.YOUTUBE_OAUTH_REFRESH_TOKEN || '').trim();
+  const clientId = String(secrets.GOOGLE_OAUTH_CLIENT_ID || '').trim();
+  const clientSecret = String(secrets.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
+
+  if (!refreshToken) {
+    return staticTok ? { ok: true, token: staticTok } : { ok: false, unconfigured: true };
+  }
+  if (!clientId) {
+    return staticTok ? { ok: true, token: staticTok } : { ok: false, unconfigured: true };
+  }
+
+  const keyHash = `${clientId}:${refreshToken.slice(0, 8)}`;
+  if (http === httpRequest && cachedYouTubeOAuth.token && cachedYouTubeOAuth.keyHash === keyHash && Date.now() < cachedYouTubeOAuth.expiresAt) {
+    return { ok: true, token: cachedYouTubeOAuth.token };
+  }
+
+  const doRefresh = async () => {
+    const params = new URLSearchParams({
+      client_id: clientId,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+    if (clientSecret) params.set('client_secret', clientSecret);
+    const res = await http('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+      timeoutMs,
+    });
+    if (!res.ok || !res.json?.access_token) {
+      return { ok: false, error: res.json?.error_description || res.json?.error || `HTTP ${res.status}` };
+    }
+    const newAccess = String(res.json.access_token).trim();
+    if (res.json.refresh_token && res.json.refresh_token !== refreshToken && persistSecret) {
+      persistSecret({ YOUTUBE_OAUTH_REFRESH_TOKEN: String(res.json.refresh_token).trim() });
+    }
+    if (http === httpRequest) {
+      const ttlSec = Math.max(60, safeNum(res.json.expires_in || 3600) - 60);
+      cachedYouTubeOAuth = { token: newAccess, expiresAt: Date.now() + ttlSec * 1000, keyHash };
+    }
+    return { ok: true, token: newAccess };
+  };
+
+  if (http === httpRequest) {
+    if (!youtubeRefreshInFlight) {
+      youtubeRefreshInFlight = doRefresh().finally(() => {
+        youtubeRefreshInFlight = null;
+      });
+    }
+    return youtubeRefreshInFlight;
+  }
+  return doRefresh();
+}
+
+function mapYouTubeCommentThreads(rawItems, channelId, titleByVid, { heldForReview = false } = {}) {
+  const out = [];
+  if (!Array.isArray(rawItems)) return out;
+  for (const th of rawItems) {
+    const top = th.snippet?.topLevelComment;
+    const sn = top?.snippet;
+    if (!sn) continue;
+    const vid = sn.videoId || th.snippet?.videoId || '';
+    const replies = Array.isArray(th.replies?.comments)
+      ? th.replies.comments.map((r) => ({
+          id: String(r.id || ''),
+          author: r.snippet?.authorDisplayName || 'Viewer',
+          text: String(r.snippet?.textOriginal || r.snippet?.textDisplay || ''),
+          createdAt: r.snippet?.publishedAt || '',
+        }))
+      : [];
+    out.push({
+      uid: `youtube:${top.id}`,
+      id: String(top.id),
+      platform: 'youtube',
+      platformLabel: 'YouTube',
+      author: sn.authorDisplayName || 'Viewer',
+      isOwner: String(sn.authorChannelId?.value || '') === channelId,
+      text: String(sn.textOriginal || sn.textDisplay || ''),
+      createdAt: sn.publishedAt || '',
+      postTitle: titleByVid.get(vid) || `Video ${vid}`,
+      postUrl: heldForReview
+        ? `https://studio.youtube.com/channel/${channelId}/comments/held`
+        : `https://www.youtube.com/watch?v=${vid}&lc=${top.id}`,
+      canReplyDirect: false,
+      moderationStatus: heldForReview ? 'heldForReview' : 'published',
+      heldForReview: Boolean(heldForReview),
+      replies,
+    });
+  }
+  return out;
+}
 
 function decodeXml(str) {
   return String(str || '')
@@ -131,15 +228,47 @@ async function fetchAtom(channelId, http, timeoutMs) {
   return { authorName, items, totalViews, totalLikes };
 }
 
-async function fetchDataApi(channelId, apiKey, handle, http, timeoutMs) {
+async function fetchHeldForReviewComments(channelId, oauthToken, titleByVid, http, timeoutMs) {
+  if (!oauthToken) {
+    return { authorized: false, status: 'oauth_required', items: [] };
+  }
+  try {
+    const res = await http(
+      `https://www.googleapis.com/youtube/v3/commentThreads?part=snippet,replies&allThreadsRelatedToChannelId=${encodeURIComponent(channelId)}&moderationStatus=heldForReview&maxResults=25&order=time`,
+      {
+        headers: { Authorization: `Bearer ${oauthToken}` },
+        timeoutMs,
+      }
+    );
+    if (!res.ok) {
+      return {
+        authorized: false,
+        status: res.status === 401 || res.status === 403 ? 'missing_moderation_scope' : `http_${res.status}`,
+        items: [],
+      };
+    }
+    return {
+      authorized: true,
+      status: 'ok',
+      items: mapYouTubeCommentThreads(res.json?.items, channelId, titleByVid, { heldForReview: true }),
+    };
+  } catch {
+    return { authorized: false, status: 'error', items: [] };
+  }
+}
+
+async function fetchDataApi(channelId, apiKey, oauthToken, handle, http, timeoutMs) {
+  const authHeaders = oauthToken ? { Authorization: `Bearer ${oauthToken}` } : {};
+  const keyParam = apiKey ? `&key=${encodeURIComponent(apiKey)}` : '';
+
   const [chRes, ctRes] = await Promise.all([
     http(
-      `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&id=${encodeURIComponent(channelId)}&key=${encodeURIComponent(apiKey)}`,
-      { timeoutMs }
+      `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&id=${encodeURIComponent(channelId)}${keyParam}`,
+      { headers: authHeaders, timeoutMs }
     ),
     http(
-      `https://www.googleapis.com/youtube/v3/commentThreads?part=snippet,replies&allThreadsRelatedToChannelId=${encodeURIComponent(channelId)}&maxResults=25&order=time&key=${encodeURIComponent(apiKey)}`,
-      { timeoutMs }
+      `https://www.googleapis.com/youtube/v3/commentThreads?part=snippet,replies&allThreadsRelatedToChannelId=${encodeURIComponent(channelId)}&maxResults=25&order=time${keyParam}`,
+      { headers: authHeaders, timeoutMs }
     ),
   ]);
   if (!chRes.ok) {
@@ -163,8 +292,8 @@ async function fetchDataApi(channelId, apiKey, handle, http, timeoutMs) {
 
   if (uploadsPlaylistId) {
     const plRes = await http(
-      `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=${encodeURIComponent(uploadsPlaylistId)}&maxResults=15&key=${encodeURIComponent(apiKey)}`,
-      { timeoutMs }
+      `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=${encodeURIComponent(uploadsPlaylistId)}&maxResults=15${keyParam}`,
+      { headers: authHeaders, timeoutMs }
     );
     const plItems = plRes.ok && Array.isArray(plRes.json?.items) ? plRes.json.items : [];
     const videoIds = plItems.map((p) => p.snippet?.resourceId?.videoId).filter(Boolean);
@@ -172,8 +301,8 @@ async function fetchDataApi(channelId, apiKey, handle, http, timeoutMs) {
     const statsByVid = new Map();
     if (videoIds.length > 0) {
       const vidRes = await http(
-        `https://www.googleapis.com/youtube/v3/videos?part=statistics,contentDetails&id=${encodeURIComponent(videoIds.join(','))}&key=${encodeURIComponent(apiKey)}`,
-        { timeoutMs }
+        `https://www.googleapis.com/youtube/v3/videos?part=statistics,contentDetails&id=${encodeURIComponent(videoIds.join(','))}${keyParam}`,
+        { headers: authHeaders, timeoutMs }
       );
       if (vidRes.ok && Array.isArray(vidRes.json?.items)) {
         for (const v of vidRes.json.items) statsByVid.set(v.id, v);
@@ -208,47 +337,30 @@ async function fetchDataApi(channelId, apiKey, handle, http, timeoutMs) {
     }
   }
 
-  const comments = [];
   const titleByVid = new Map(items.map((it) => [it.id, it.title]));
-  if (ctRes.ok && Array.isArray(ctRes.json?.items)) {
-    for (const th of ctRes.json.items) {
-      const top = th.snippet?.topLevelComment;
-      const sn = top?.snippet;
-      if (!sn) continue;
-      const vid = sn.videoId || th.snippet?.videoId || '';
-      const replies = Array.isArray(th.replies?.comments)
-        ? th.replies.comments.map((r) => ({
-            id: String(r.id || ''),
-            author: r.snippet?.authorDisplayName || 'Viewer',
-            text: String(r.snippet?.textOriginal || r.snippet?.textDisplay || ''),
-            createdAt: r.snippet?.publishedAt || '',
-          }))
-        : [];
-      comments.push({
-        uid: `youtube:${top.id}`,
-        id: String(top.id),
-        platform: 'youtube',
-        platformLabel: 'YouTube',
-        author: sn.authorDisplayName || 'Viewer',
-        isOwner: String(sn.authorChannelId?.value || '') === channelId,
-        text: String(sn.textOriginal || sn.textDisplay || ''),
-        createdAt: sn.publishedAt || '',
-        postTitle: titleByVid.get(vid) || `Video ${vid}`,
-        postUrl: `https://www.youtube.com/watch?v=${vid}&lc=${top.id}`,
-        canReplyDirect: false,
-        replies,
-      });
+  const publishedComments = ctRes.ok ? mapYouTubeCommentThreads(ctRes.json?.items, channelId, titleByVid, { heldForReview: false }) : [];
+  const heldRes = await fetchHeldForReviewComments(channelId, oauthToken, titleByVid, http, timeoutMs);
+
+  const seenUids = new Set(publishedComments.map((c) => c.uid));
+  const comments = [...publishedComments];
+  for (const hc of heldRes.items) {
+    if (!seenUids.has(hc.uid)) {
+      seenUids.add(hc.uid);
+      comments.push(hc);
     }
   }
 
   return {
     ok: true,
-    apiMode: 'data_api_v3',
+    apiMode: oauthToken ? 'data_api_v3_oauth' : 'data_api_v3',
     channelId,
     label: 'YouTube',
     handle: resolvedHandle,
     url: `https://studio.youtube.com/channel/${channelId}/comments/inbox`,
     heldUrl: `https://studio.youtube.com/channel/${channelId}/comments/held`,
+    heldCommentsAuthorized: heldRes.authorized,
+    heldCommentsStatus: heldRes.status,
+    heldComments: heldRes.items,
     stats: {
       followers: subscribers,
       subscribersKnown: true,
@@ -256,6 +368,7 @@ async function fetchDataApi(channelId, apiKey, handle, http, timeoutMs) {
       views: Math.max(sumVideoViews, channelViews),
       likes: totalLikes,
       comments: Math.max(comments.length, sumVideoComments),
+      heldForReview: heldRes.items.length,
     },
     items,
     comments,
@@ -281,7 +394,10 @@ export async function fetchYouTube(config, secrets = {}, opts = {}) {
 
   const http = opts.http || httpRequest;
   const timeoutMs = safeNum(opts.timeoutMs || 4500);
+  const persistSecret = opts.persistSecret || null;
   const apiKey = String(secrets.YOUTUBE_DATA_API_KEY || '').trim();
+  const oauthRes = await getYouTubeOAuthToken(secrets, { http, persistSecret, timeoutMs });
+  const oauthToken = oauthRes.ok ? oauthRes.token : '';
 
   const resolved = await resolveYouTubeChannelId(rawInput, apiKey, http, timeoutMs);
   if (!resolved.channelId) {
@@ -291,7 +407,10 @@ export async function fetchYouTube(config, secrets = {}, opts = {}) {
       handle: resolved.handle || rawInput,
       url: 'https://studio.youtube.com',
       error: `Could not resolve channel ID for "${rawInput}". Paste your UC... channel ID directly in Settings.`,
-      stats: { followers: 0, subscribersKnown: false, posts: 0, views: 0, likes: 0, comments: 0 },
+      stats: { followers: 0, subscribersKnown: false, posts: 0, views: 0, likes: 0, comments: 0, heldForReview: 0 },
+      heldCommentsAuthorized: false,
+      heldCommentsStatus: 'unconfigured',
+      heldComments: [],
       items: [],
       comments: [],
     };
@@ -300,9 +419,9 @@ export async function fetchYouTube(config, secrets = {}, opts = {}) {
   const channelId = resolved.channelId;
   const handle = ytCfg.handle || resolved.handle || channelId;
 
-  if (apiKey) {
+  if (apiKey || oauthToken) {
     try {
-      return await fetchDataApi(channelId, apiKey, handle, http, timeoutMs);
+      return await fetchDataApi(channelId, apiKey, oauthToken, handle, http, timeoutMs);
     } catch {
       // Fallback gracefully to zero-key Atom feed
     }
@@ -317,6 +436,9 @@ export async function fetchYouTube(config, secrets = {}, opts = {}) {
     handle: atom.authorName || handle,
     url: `https://studio.youtube.com/channel/${channelId}/comments/inbox`,
     heldUrl: `https://studio.youtube.com/channel/${channelId}/comments/held`,
+    heldCommentsAuthorized: false,
+    heldCommentsStatus: 'oauth_required',
+    heldComments: [],
     stats: {
       followers: 0,
       subscribersKnown: false,
@@ -324,6 +446,7 @@ export async function fetchYouTube(config, secrets = {}, opts = {}) {
       views: atom.totalViews,
       likes: atom.totalLikes,
       comments: 0,
+      heldForReview: 0,
     },
     items: atom.items,
     comments: [],
