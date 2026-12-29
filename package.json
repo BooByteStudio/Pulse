@@ -8,7 +8,7 @@
   "homepage": "https://boobyte.com/pulse",
   "repository": {
     "type": "git",
-    "url": "https://github.com/BooByteStudio/Pulse.git"
+    "url": "git+https://github.com/BooByteStudio/Pulse.git"
   },
   "bugs": {
     "url": "https://github.com/BooByteStudio/Pulse/issues"
@@ -30,7 +30,7 @@
     "node": ">=20.11.0"
   },
   "bin": {
-    "boobyte-pulse": "./bin/boobyte-pulse.mjs"
+    "boobyte-pulse": "bin/boobyte-pulse.mjs"
   },
   "files": [
     "bin/",
