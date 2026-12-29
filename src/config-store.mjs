@@ -289,7 +289,7 @@ function dpapiProtectWin32(rawKeyBuf) {
     const out = execFileSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', psScript],
-      { input: `${rawKeyBuf.toString('base64')}\n`, encoding: 'utf8', timeout: 6000, windowsHide: true }
+      { input: `${rawKeyBuf.toString('base64')}\n`, encoding: 'utf8', timeout: 20000, windowsHide: true }
     ).trim();
     return out ? `dpapi:${out}` : null;
   } catch {
@@ -312,7 +312,7 @@ function dpapiUnprotectWin32(dpapiPayload) {
     const out = execFileSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', psScript],
-      { input: `${b64}\n`, encoding: 'utf8', timeout: 6000, windowsHide: true }
+      { input: `${b64}\n`, encoding: 'utf8', timeout: 20000, windowsHide: true }
     ).trim();
     const buf = Buffer.from(out, 'base64');
     return buf.length === 32 ? buf : null;
