@@ -858,6 +858,62 @@ test('CLI entrypoint uses LF line endings for macOS/Linux npx compatibility', ()
   assert.equal(binBytes.toString('utf8').startsWith('#!/usr/bin/env node\n'), true);
 });
 
+test('ui/boobyte-pulse.ico contains all 7 standard Windows scaling sizes and loads cleanly via GDI+', async () => {
+  const icoPath = path.join(REPO_ROOT, 'ui', 'boobyte-pulse.ico');
+  const buf = fs.readFileSync(icoPath);
+  assert.ok(buf.length >= 6 + 7 * 16, 'ICO file must contain at least 7 directory entries');
+  assert.equal(buf.readUInt16LE(0), 0, 'ICO reserved word must be 0');
+  assert.equal(buf.readUInt16LE(2), 1, 'ICO type must be 1 (icon)');
+  const count = buf.readUInt16LE(4);
+  assert.ok(count >= 7, `Expected >= 7 ICO frames, found ${count}`);
+
+  const foundSizes = new Set();
+  for (let i = 0; i < count; i += 1) {
+    const off = 6 + i * 16;
+    const width = buf[off] === 0 ? 256 : buf[off];
+    const height = buf[off + 1] === 0 ? 256 : buf[off + 1];
+    const bytesInRes = buf.readUInt32LE(off + 8);
+    const imageOffset = buf.readUInt32LE(off + 12);
+    assert.equal(width, height, `ICO frame ${i} must be square (${width}x${height})`);
+    assert.ok(bytesInRes > 0, `ICO frame ${i} must have non-zero payload`);
+    assert.ok(imageOffset + bytesInRes <= buf.length, `ICO frame ${i} exceeds file length`);
+
+    const sig = buf.subarray(imageOffset, imageOffset + 4);
+    const isPng = sig[0] === 0x89 && sig[1] === 0x50 && sig[2] === 0x4e && sig[3] === 0x47;
+    const isDib = buf.readUInt32LE(imageOffset) === 40;
+    assert.ok(isPng || isDib, `ICO frame ${i} (${width}x${height}) must be valid PNG or BITMAPINFOHEADER DIB`);
+    foundSizes.add(width);
+  }
+
+  const requiredSizes = [16, 24, 32, 48, 64, 128, 256];
+  for (const sz of requiredSizes) {
+    assert.equal(foundSizes.has(sz), true, `Missing required Windows ICO size ${sz}x${sz}`);
+  }
+
+  if (process.platform === 'win32') {
+    const psScript = [
+      'Add-Type -AssemblyName System.Drawing',
+      '$p = $env:PULSE_TEST_ICO_PATH',
+      'foreach ($s in @(16,24,32,48,64,128,256)) {',
+      '  $ic = New-Object System.Drawing.Icon($p, (New-Object System.Drawing.Size($s, $s)))',
+      '  $bmp = $ic.ToBitmap()',
+      '  if ($bmp.Width -le 0 -or $bmp.Height -le 0) { throw "Invalid bitmap at $s" }',
+      '  $bmp.Dispose(); $ic.Dispose()',
+      '}',
+      'Write-Output "GDI_OK_7_SIZES"',
+    ].join('; ');
+    const gdiOut = await new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', psScript],
+        { env: { ...process.env, PULSE_TEST_ICO_PATH: icoPath }, encoding: 'utf8', timeout: 20000 },
+        (err, stdout, stderr) => (err ? reject(new Error(`${err.message}\n${stderr}`)) : resolve(stdout))
+      );
+    });
+    assert.match(gdiOut, /GDI_OK_7_SIZES/);
+  }
+});
+
 test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, zero buzzword copy', () => {
   const skipDirs = new Set(['node_modules', '.git', 'release', 'docs']);
   const checkExts = new Set(['.mjs', '.js', '.html', '.css', '.svg', '.md', '.json', '.ps1', '.txt', '.yml']);

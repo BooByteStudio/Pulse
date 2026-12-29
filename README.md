@@ -10,6 +10,8 @@ BooByte Pulse runs as a zero-dependency Node.js server bound strictly to `127.0.
 
 No cloud backend. No account signup. Zero telemetry.
 
+**Watch the 2-minute 4K walkthrough & 60-second setup:** [BooByte Pulse v1.0.0 Launch Demo on YouTube](https://www.youtube.com/watch?v=mdaYaF6TC1Y)
+
 ![BooByte Pulse Dashboard](docs/screenshot-dashboard.png)
 
 ---
