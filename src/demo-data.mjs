@@ -1,7 +1,7 @@
 // Sample snapshot used by `--demo` and the interactive Demo Mode toggle.
 import { buildVideoShowdown } from './video-showdown.mjs';
 
-export function buildDemoSnapshot(version = '1.0.0') {
+export function buildDemoSnapshot(version = '1.1.0') {
   const nowIso = new Date().toISOString();
   const hAgo = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
 

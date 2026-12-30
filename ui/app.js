@@ -320,8 +320,8 @@ function renderHeaderAndBanner(snap) {
   const brand = snap.brandName || 'BooByte Pulse';
   $('brandTitle').textContent = brand;
   $('brandTagline').textContent = snap.brandTagline || 'Local-first release & channel stats (127.0.0.1)';
-  $('versionPill').textContent = `v${snap.version || '1.0.0'}`;
-  $('footerVersion').textContent = `v${snap.version || '1.0.0'}`;
+  $('versionPill').textContent = `v${snap.version || '1.1.0'}`;
+  $('footerVersion').textContent = `v${snap.version || '1.1.0'}`;
   document.title = `${brand} | BooByte Pulse`;
 
   const modePill = $('modePill');

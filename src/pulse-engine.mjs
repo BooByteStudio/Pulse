@@ -13,7 +13,7 @@ import { fetchCustomFunnel } from './providers/custom-funnel.mjs';
 import { buildVideoShowdown } from './video-showdown.mjs';
 import { buildDemoSnapshot } from './demo-data.mjs';
 
-export const PULSE_VERSION = '1.0.0';
+export const PULSE_VERSION = '1.1.0';
 export const DEFAULT_SOURCE_TIMEOUT_MS = 4500;
 export const DEFAULT_SNAPSHOT_FRESH_TTL_MS = 15000;
 

@@ -248,7 +248,7 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
   }
 
   const headers = {
-    'User-Agent': 'BooByte-Pulse/1.0.0',
+    'User-Agent': 'BooByte-Pulse/1.1.0',
     Accept: 'application/vnd.github+json',
   };
   if (ghToken) headers.Authorization = `Bearer ${ghToken}`;

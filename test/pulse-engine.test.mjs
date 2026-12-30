@@ -2528,6 +2528,7 @@ test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-onl
     const parsed = lines.map((line) => JSON.parse(line));
     assert.deepEqual(parsed.map((p) => p.id), [1, 2, 3, 4, 5, 6, 7]);
     assert.equal(parsed[0].result.serverInfo.name, 'boobyte-pulse');
+    assert.equal(parsed[0].result.serverInfo.version, '1.1.0');
     assert.equal(parsed[1].result.tools.length, 5);
     for (let i = 2; i < 7; i += 1) {
       assert.equal(parsed[i].result.isError, false);
@@ -2551,11 +2552,35 @@ test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-onl
   }
 });
 
-test('CHANGELOG.md and Local AI / MCP Quick-Connect (standard mcpServers + OpenCode mcp + curl) stay intact and CSP-safe', () => {
+test('v1.1.0 release manifest (package.json, server.json, CHANGELOG.md) and Local AI / MCP Quick-Connect stay intact and CSP-safe', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.version, '1.1.0');
+  assert.equal(pkg.mcpName, 'io.github.BooByteStudio/boobyte-pulse');
+  assert.deepEqual(pkg.dependencies, {});
+  assert.equal(pkg.files.includes('server.json'), true);
+  assert.equal(pkg.files.includes('CHANGELOG.md'), true);
+
+  const serverManifestPath = path.join(REPO_ROOT, 'server.json');
+  assert.equal(fs.existsSync(serverManifestPath), true, 'server.json must exist at repo root');
+  const srv = JSON.parse(fs.readFileSync(serverManifestPath, 'utf8'));
+  assert.equal(srv.$schema, 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json');
+  assert.equal(srv.name, pkg.mcpName);
+  assert.equal(srv.title, 'BooByte Pulse');
+  assert.ok(srv.description.length > 0 && srv.description.length <= 100, 'server.json description must be <= 100 chars');
+  assert.equal(srv.version, pkg.version);
+  assert.equal(srv.repository?.url, 'https://github.com/BooByteStudio/Pulse');
+  assert.equal(srv.repository?.source, 'github');
+  assert.equal(srv.packages?.[0]?.registryType, 'npm');
+  assert.equal(srv.packages?.[0]?.identifier, 'boobyte-pulse');
+  assert.equal(srv.packages?.[0]?.version, pkg.version);
+  assert.equal(srv.packages?.[0]?.transport?.type, 'stdio');
+  assert.equal(srv.packages?.[0]?.packageArguments?.[0]?.value, '--mcp');
+
   const changelogPath = path.join(REPO_ROOT, 'CHANGELOG.md');
   assert.equal(fs.existsSync(changelogPath), true, 'CHANGELOG.md must exist at repo root');
   const changelog = fs.readFileSync(changelogPath, 'utf8');
-  assert.equal(changelog.includes('## [1.1.0] - Unreleased'), true);
+  assert.equal(changelog.includes('## [1.1.0] - 2026-12-30'), true);
+  assert.equal(changelog.includes('- Unreleased'), false);
   assert.equal(changelog.includes('## [1.0.0] - 2026-12-28'), true);
   assert.equal(changelog.includes('GitHub Asset Hits'), true);
   assert.equal(changelog.includes('Administration: Read-only'), true);

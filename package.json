@@ -1,9 +1,11 @@
 {
   "name": "boobyte-pulse",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "mcpName": "io.github.BooByteStudio/boobyte-pulse",
   "description": "Local-first analytics and social inbox for GitHub Releases, packages, and video channels.",
   "type": "module",
   "license": "AGPL-3.0-only",
+  "dependencies": {},
   "author": "BOOBYTE LLC <support@boobyte.com>",
   "homepage": "https://boobyte.com/pulse",
   "repository": {
@@ -36,6 +38,7 @@
     "bin/",
     "src/",
     "ui/",
+    "server.json",
     "LICENSE",
     "TRADEMARK.md",
     "SECURITY.md",
