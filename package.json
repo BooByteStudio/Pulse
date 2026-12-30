@@ -1,6 +1,6 @@
 {
   "name": "boobyte-pulse",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "mcpName": "io.github.BooByteStudio/boobyte-pulse",
   "description": "Local-first analytics and social inbox for GitHub Releases, packages, and video channels.",
   "type": "module",

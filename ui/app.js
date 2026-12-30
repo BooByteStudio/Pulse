@@ -193,6 +193,7 @@ const state = {
   paletteSelectedIdx: 0,
   paletteFiltered: [],
   onboardingDismissed: false,
+  starToastShown: false,
   flex: {
     preset: 'overview',
     snippetMode: 'social',
@@ -284,13 +285,39 @@ function el(tag, attrs = {}, ...children) {
 }
 
 let toastTimer = null;
-function showToast(message, isError = false) {
+function showToast(message, isError = false, opts = {}) {
   const bar = $('toastBar');
-  bar.textContent = message;
+  bar.textContent = '';
+  bar.appendChild(document.createTextNode(String(message || '')));
+  if (opts?.action?.href && opts?.action?.label) {
+    const safeUrl = safeHref(opts.action.href);
+    if (safeUrl) {
+      bar.appendChild(
+        el('a', {
+          class: 'toast-action',
+          href: safeUrl,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          text: opts.action.label,
+        })
+      );
+    }
+  }
   bar.classList.toggle('is-err', Boolean(isError));
   bar.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => bar.classList.add('hidden'), 3600);
+  toastTimer = setTimeout(() => bar.classList.add('hidden'), opts?.action ? 6000 : 3600);
+}
+
+function showPostAhaStarToast(message) {
+  if (state.starToastShown) {
+    showToast(message);
+    return;
+  }
+  state.starToastShown = true;
+  showToast(message, false, {
+    action: { label: 'Star on GitHub ->', href: 'https://github.com/BooByteStudio/Pulse' },
+  });
 }
 
 async function apiJson(url, options = {}) {
@@ -320,8 +347,8 @@ function renderHeaderAndBanner(snap) {
   const brand = snap.brandName || 'BooByte Pulse';
   $('brandTitle').textContent = brand;
   $('brandTagline').textContent = snap.brandTagline || 'Local-first release & channel stats (127.0.0.1)';
-  $('versionPill').textContent = `v${snap.version || '1.1.0'}`;
-  $('footerVersion').textContent = `v${snap.version || '1.1.0'}`;
+  $('versionPill').textContent = `v${snap.version || '1.1.1'}`;
+  $('footerVersion').textContent = `v${snap.version || '1.1.1'}`;
   document.title = `${brand} | BooByte Pulse`;
 
   const modePill = $('modePill');
@@ -737,13 +764,50 @@ function renderShowdown(snap) {
     );
   }
 
-  if (!sd.rows || sd.rows.length === 0) {
-    body.appendChild(
-      el('div', {
-        class: 'empty-state',
-        text: 'No cross-platform clip matches yet. Connect at least two video platforms (such as YouTube + TikTok or Instagram Reels) with matching titles or publish dates within 72 hours to unlock side-by-side Video Showdowns.',
-      })
-    );
+  const videoPlats = ['youtube', 'instagram', 'facebook', 'tiktok', 'x'];
+  const connectedVideoCount = videoPlats.filter((k) => {
+    const p = snap.platforms?.[k];
+    return Boolean(p && !p.unconfigured);
+  }).length;
+  const showdownPanel = $('showdownPanel');
+  const releasesPanel = $('releasesPanel');
+  const hasRows = Boolean(sd.rows && sd.rows.length > 0);
+  const shouldCollapseBelowReleases = !snap.demoMode && connectedVideoCount === 0 && !hasRows;
+
+  // Stranger-first dev UX: when 0 video platforms are connected, place GitHub Releases/Packages/MCP above the fold
+  if (showdownPanel && releasesPanel && showdownPanel.parentElement === releasesPanel.parentElement) {
+    if (shouldCollapseBelowReleases) {
+      if (releasesPanel.nextElementSibling !== showdownPanel) {
+        releasesPanel.after(showdownPanel);
+      }
+    } else if (showdownPanel.nextElementSibling !== releasesPanel) {
+      releasesPanel.before(showdownPanel);
+    }
+  }
+
+  if (!hasRows) {
+    if (shouldCollapseBelowReleases) {
+      body.appendChild(
+        el(
+          'details',
+          { class: 'showdown-collapsed' },
+          el('summary', { text: '0 video platforms connected (collapsed below Releases & MCP) - expand to connect YouTube, Reels, TikTok, or X' }),
+          el(
+            'div',
+            { class: 'showdown-collapsed-body' },
+            'Connect at least two video platforms (such as YouTube + TikTok or Instagram Reels) in Settings & Vault to unlock side-by-side Cross-Platform Video Showdowns. ',
+            el('button', { type: 'button', class: 'btn btn-sm', text: 'Open Settings', onClick: () => openSettingsModal() })
+          )
+        )
+      );
+    } else {
+      body.appendChild(
+        el('div', {
+          class: 'empty-state',
+          text: 'No cross-platform clip matches yet. Connect at least two video platforms (such as YouTube + TikTok or Instagram Reels) with matching titles or publish dates within 72 hours to unlock side-by-side Video Showdowns.',
+        })
+      );
+    }
     return;
   }
 
@@ -2475,6 +2539,7 @@ function syncFlexControlInputs() {
   $('btnAccentSwissMono')?.classList.toggle('active', normTheme === 'swiss-mono');
   $('btnSnippetSocial').classList.toggle('active', state.flex.snippetMode === 'social');
   $('btnSnippetBadge').classList.toggle('active', state.flex.snippetMode === 'badge');
+  $('btnSnippetSvg')?.classList.toggle('active', state.flex.snippetMode === 'svg');
   $('flexHeadline').value = state.flex.headline;
   $('flexSubtitle').value = state.flex.subtitle;
   $('chkFlexViews').checked = state.flex.showViews;
@@ -3065,15 +3130,18 @@ function wireEvents() {
   $('btnConnectFromDemo').addEventListener('click', () => openOnboardingModal());
 
   $('btnCopyMcpConfig')?.addEventListener('click', () => {
-    copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied read-only MCP server JSON config.');
+    copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Read-only MCP config copied.');
+    showPostAhaStarToast('Read-only MCP config copied.');
   });
   $('btnSettingsCopyMcpStd')?.addEventListener('click', () => {
     copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnSettingsCopyMcpStd'), 'Copied standard mcpServers JSON config.');
     if ($('mcpQuickConnectHint')) $('mcpQuickConnectHint').textContent = 'Copied standard mcpServers JSON (Claude Code, Cursor, Antigravity, LM Studio).';
+    showPostAhaStarToast('Standard mcpServers JSON copied.');
   });
   $('btnSettingsCopyMcpOpenCode')?.addEventListener('click', () => {
     copyClipboardPayload(OPENCODE_MCP_CONFIG_SNIPPET, $('btnSettingsCopyMcpOpenCode'), 'Copied OpenCode MCP JSON config.');
     if ($('mcpQuickConnectHint')) $('mcpQuickConnectHint').textContent = 'Copied OpenCode ("mcp") JSON snippet for opencode.json.';
+    showPostAhaStarToast('OpenCode MCP JSON copied.');
   });
   $('btnSettingsCopyCurl')?.addEventListener('click', () => {
     const cmd = buildCurlCommand('/api/snapshot');
@@ -3403,11 +3471,13 @@ function wireEvents() {
   for (const [btnId, mode] of [
     ['btnSnippetSocial', 'social'],
     ['btnSnippetBadge', 'badge'],
+    ['btnSnippetSvg', 'svg'],
   ]) {
-    $(btnId).addEventListener('click', () => {
+    $(btnId)?.addEventListener('click', () => {
       state.flex.snippetMode = mode;
       $('btnSnippetSocial').classList.toggle('active', mode === 'social');
       $('btnSnippetBadge').classList.toggle('active', mode === 'badge');
+      $('btnSnippetSvg')?.classList.toggle('active', mode === 'svg');
       renderFlexCanvas();
     });
   }
@@ -3416,7 +3486,11 @@ function wireEvents() {
     const text = $('flexSnippet').value;
     try {
       await navigator.clipboard.writeText(text);
-      const label = state.flex.snippetMode === 'badge' ? 'README badge Markdown' : 'social share caption';
+      const label = state.flex.snippetMode === 'svg'
+        ? 'Live README SVG Markdown'
+        : state.flex.snippetMode === 'badge'
+          ? 'README badge Markdown'
+          : 'social share caption';
       $('flexStatus').textContent = `Copied ${label} to clipboard.`;
       showToast(`Copied ${label} to clipboard.`);
     } catch {
@@ -3496,7 +3570,7 @@ function wireEvents() {
     a.download = `boobyte-pulse-${slug}-${state.flex.format}.png`;
     a.href = canvas.toDataURL('image/png');
     a.click();
-    showToast('OLED Flex Card PNG downloaded.');
+    showPostAhaStarToast('Flex Card PNG exported.');
   });
 
   $('btnCopyFlex').addEventListener('click', async () => {
@@ -3509,7 +3583,7 @@ function wireEvents() {
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
       await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
       $('flexStatus').textContent = 'Copied PNG to clipboard! Paste directly into X, Discord, or LinkedIn.';
-      showToast('Flex Card PNG copied to clipboard.');
+      showPostAhaStarToast('Flex Card PNG copied.');
     } catch {
       $('flexStatus').textContent = 'Clipboard copy unavailable in this browser context. Use Download PNG instead.';
       showToast('Use Download PNG to save the image.', true);
@@ -3754,7 +3828,10 @@ function wireEvents() {
 
 async function init() {
   try {
-    applyTheme(window.localStorage.getItem(THEME_STORAGE_KEY) || 'signal-oled', false, false);
+    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    const prefersLight =
+      typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
+    applyTheme(savedTheme || (prefersLight ? 'daylight-paper' : 'signal-oled'), false, false);
     applyDenseMode(window.localStorage.getItem(DENSITY_STORAGE_KEY) === 'dense', false);
   } catch {
     applyTheme('signal-oled', false, false);

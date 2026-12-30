@@ -55,7 +55,7 @@ export function httpRequest(
 
     const reqHeaders = {
       Connection: 'close',
-      'User-Agent': 'BooByte-Pulse/1.1.0 (+https://github.com/BooByteStudio/Pulse)',
+      'User-Agent': 'BooByte-Pulse/1.1.1 (+https://github.com/BooByteStudio/Pulse)',
       ...headers,
     };
     if (

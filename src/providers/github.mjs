@@ -248,7 +248,7 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
   }
 
   const headers = {
-    'User-Agent': 'BooByte-Pulse/1.1.0',
+    'User-Agent': 'BooByte-Pulse/1.1.1',
     Accept: 'application/vnd.github+json',
   };
   if (ghToken) headers.Authorization = `Bearer ${ghToken}`;
@@ -478,41 +478,23 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     let anyTrafficOk = false;
     let sawForbidden = false;
 
-    for (const r of trafficTargets) {
-      const baseTraffic = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(r.repo)}/traffic`;
-      const viewsRes = await githubGetJson(`${baseTraffic}/views`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 }));
-      trackRate(viewsRes);
-      if (viewsRes.rateLimited && viewsRes.status === 429) rateLimited = true;
-      if (viewsRes.status === 401 || viewsRes.status === 403) {
-        sawForbidden = true;
-        // Short-circuit if first repo rejects traffic permissions (read-only PAT without push/traffic scope)
-        if (!anyTrafficOk) break;
-        continue;
-      }
-      if (!viewsRes.ok || !viewsRes.json) continue;
-
-      const [clonesRes, refRes] = await Promise.all([
-        githubGetJson(`${baseTraffic}/clones`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
-        githubGetJson(`${baseTraffic}/popular/referrers`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
-      ]);
-      trackRate(clonesRes);
-      trackRate(refRes);
-
+    const recordRepoTraffic = (repoName, viewsRes, clonesRes, refRes) => {
+      if (!viewsRes?.ok || !viewsRes.json) return;
       const repoTraffic = {
         available: true,
         views14d: safeNum(viewsRes.json.count),
         uniqueVisitors14d: safeNum(viewsRes.json.uniques),
-        clones14d: clonesRes.ok ? safeNum(clonesRes.json?.count) : 0,
-        uniqueCloners14d: clonesRes.ok ? safeNum(clonesRes.json?.uniques) : 0,
+        clones14d: clonesRes?.ok ? safeNum(clonesRes.json?.count) : 0,
+        uniqueCloners14d: clonesRes?.ok ? safeNum(clonesRes.json?.uniques) : 0,
       };
-      trafficByRepo.set(r.repo.toLowerCase(), repoTraffic);
+      trafficByRepo.set(repoName.toLowerCase(), repoTraffic);
       anyTrafficOk = true;
       trafficSummary.views14d += repoTraffic.views14d;
       trafficSummary.uniqueVisitors14d += repoTraffic.uniqueVisitors14d;
       trafficSummary.clones14d += repoTraffic.clones14d;
       trafficSummary.uniqueCloners14d += repoTraffic.uniqueCloners14d;
 
-      if (refRes.ok && Array.isArray(refRes.json)) {
+      if (refRes?.ok && Array.isArray(refRes.json)) {
         for (const ref of refRes.json) {
           const name = String(ref?.referrer || '').trim();
           if (!name) continue;
@@ -521,6 +503,50 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
           prev.uniques += safeNum(ref.uniques);
           referrerMap.set(name, prev);
         }
+      }
+    };
+
+    if (trafficTargets.length > 0) {
+      // Probe first repo sequentially so tokens without Administration: Read-only short-circuit in 1 call (zero wasted quota)
+      const firstRepo = trafficTargets[0];
+      const firstBase = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(firstRepo.repo)}/traffic`;
+      const firstViewsRes = await githubGetJson(`${firstBase}/views`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 }));
+      trackRate(firstViewsRes);
+      if (firstViewsRes.rateLimited && firstViewsRes.status === 429) rateLimited = true;
+      if (firstViewsRes.status === 401 || firstViewsRes.status === 403) {
+        sawForbidden = true;
+      } else {
+        // Probe passed: fetch first repo's clones/referrers AND all remaining repos (2..N) concurrently in 1 parallel wave
+        const firstRestPromise = firstViewsRes.ok && firstViewsRes.json
+          ? Promise.all([
+              githubGetJson(`${firstBase}/clones`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
+              githubGetJson(`${firstBase}/popular/referrers`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
+            ]).then(([clonesRes, refRes]) => {
+              trackRate(clonesRes);
+              trackRate(refRes);
+              recordRepoTraffic(firstRepo.repo, firstViewsRes, clonesRes, refRes);
+            })
+          : Promise.resolve();
+
+        const otherPromises = trafficTargets.slice(1).map(async (r) => {
+          const baseTraffic = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(r.repo)}/traffic`;
+          const [viewsRes, clonesRes, refRes] = await Promise.all([
+            githubGetJson(`${baseTraffic}/views`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
+            githubGetJson(`${baseTraffic}/clones`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
+            githubGetJson(`${baseTraffic}/popular/referrers`, { headers, http, cache, timeoutMs }).catch(() => ({ ok: false, status: 0 })),
+          ]);
+          trackRate(viewsRes);
+          trackRate(clonesRes);
+          trackRate(refRes);
+          if (viewsRes.rateLimited && viewsRes.status === 429) rateLimited = true;
+          if (viewsRes.status === 401 || viewsRes.status === 403) {
+            sawForbidden = true;
+            return;
+          }
+          recordRepoTraffic(r.repo, viewsRes, clonesRes, refRes);
+        });
+
+        await Promise.all([firstRestPromise, ...otherPromises]);
       }
     }
 

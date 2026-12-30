@@ -2,6 +2,19 @@
 
 All notable changes to **BooByte Pulse (`boobyte-pulse`)** are documented in this file.
 
+## [1.1.1] - 2026-12-30
+
+### Added
+- **Live README SVG Card Tab (`Flex Card Studio -> Live README SVG`):** Generates a 1-click `<picture>` Markdown snippet pointing to `https://boobyte.com/card/<owner>/<repo>.svg` that automatically renders **Daylight Paper** in GitHub Light Mode and **Signal OLED** in GitHub Dark Mode.
+- **OS Light-Mode Auto-Detection (`ui/theme-init.js`):** First-time visitors without a saved theme automatically start in **Daylight Paper** when their OS uses `prefers-color-scheme: light` (dark-mode OS stays on **Signal OLED**).
+- **Post-Aha Non-Nagging Star Toast:** Shows a single subtle 1-line toast with a direct GitHub Star link only after exporting/copying a Flex Card PNG or copying an MCP config snippet (zero popups, at most once per session).
+- **Ecosystem & Commercial License Cross-Link:** Added a quiet monochrome strip in Settings and `README.md` listing BooByte's other local-first tools (`ThreadDrift`, `JOAT`, `FireFly`, `Beam`, `Vox`) and the unified `$29.99` Founding Studio Pass (including the Pulse Commercial / Non-AGPL Rider + watermark-free SVG cards).
+
+### Fixed
+- **Parallelized GitHub Repo Traffic + 10s Timeout Budget:** Probes repo #1 for `403` scope short-circuiting and fetches remaining repos concurrently via `Promise.all` with a `10000ms` GitHub provider timeout so authenticated 6-repo refreshes no longer clip the `4500ms` ceiling on cold cache.
+- **Stranger-First Above-the-Fold Priority:** Automatically collapses an empty `Cross-Platform Video Showdown` below GitHub Releases / Packages / MCP whenever 0 video platforms are connected so GitHub/npm/MCP developers see their live repos and `[MCP]` controls immediately.
+- **Zero P0/P1 Inbox Scroll-Off (`src/providers/gmail.mjs`):** Runs a dedicated parallel pinned priority query (`PINNED_PRIORITY_GMAIL_QUERY`) so unresolved `P0` and `P1` threads (including `Outreach Bounce` alerts) never silently scroll off past the newest 20 messages.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

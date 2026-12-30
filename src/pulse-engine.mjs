@@ -13,8 +13,9 @@ import { fetchCustomFunnel } from './providers/custom-funnel.mjs';
 import { buildVideoShowdown } from './video-showdown.mjs';
 import { buildDemoSnapshot } from './demo-data.mjs';
 
-export const PULSE_VERSION = '1.1.0';
+export const PULSE_VERSION = '1.1.1';
 export const DEFAULT_SOURCE_TIMEOUT_MS = 4500;
+export const DEFAULT_GITHUB_TIMEOUT_MS = 10000;
 export const DEFAULT_SNAPSHOT_FRESH_TTL_MS = 15000;
 
 export function buildRuntimeTelemetry({
@@ -134,7 +135,8 @@ export async function collectSnapshot({
   prevState: prevStateOverride,
   http = httpRequest,
   forceGithub = false,
-  sourceTimeoutMs = DEFAULT_SOURCE_TIMEOUT_MS,
+  sourceTimeoutMs = undefined,
+  githubTimeoutMs = undefined,
   demoMode = false,
 } = {}) {
   if (demoMode) {
@@ -152,6 +154,7 @@ export async function collectSnapshot({
   const persistSecret = store ? (updates) => store.writeSecrets(updates) : null;
   const seenSet = new Set(Array.isArray(prevState?.seenCommentIds) ? prevState.seenCommentIds : []);
   const timeoutMs = safeNum(sourceTimeoutMs) || DEFAULT_SOURCE_TIMEOUT_MS;
+  const ghTimeoutMs = safeNum(githubTimeoutMs) || (sourceTimeoutMs ? timeoutMs : DEFAULT_GITHUB_TIMEOUT_MS);
 
   const [ghRes, pkgRes, ytRes, igRes, fbRes, ttRes, xRes, gmailRes] = await Promise.allSettled([
     withSourceTimeout(
@@ -160,9 +163,9 @@ export async function collectSnapshot({
         prevState,
         force: Boolean(forceGithub),
         cacheFile: store?.githubCachePath || null,
-        timeoutMs,
+        timeoutMs: Math.min(ghTimeoutMs, DEFAULT_SOURCE_TIMEOUT_MS),
       }),
-      timeoutMs,
+      ghTimeoutMs,
       'GitHub Releases'
     ),
     withSourceTimeout(fetchPackages(config, { http, timeoutMs }), timeoutMs, 'Package Registries'),

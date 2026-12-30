@@ -33,6 +33,32 @@ export const PRIORITY_GMAIL_QUERY = [
   'vibehub',
 ].join(' OR ');
 
+// Dedicated P0/P1 pin query so unresolved high-priority threads NEVER silently scroll off past the newest 20 messages
+export const PINNED_PRIORITY_GMAIL_QUERY = [
+  'from:dnb.com',
+  'from:iresearch.dnb.com',
+  'truepic',
+  'from:microsoft.com',
+  '"artifact signing"',
+  '"trusted signing"',
+  'wdsi',
+  'from:mercury.com',
+  'from:stripe.com',
+  'from:majorgeeks.com',
+  'from:console.dev',
+  'from:alternativeto.net',
+  'from:mailer-daemon',
+  '"Mail Delivery Subsystem"',
+  '"Delivery Status Notification"',
+  '"Run failed"',
+  'dmca',
+  '"founding builder"',
+  'vibehub',
+  'winget-pkgs',
+  'to:support@boobyte.com',
+  'to:licenses@boobyte.com',
+].join(' OR ');
+
 // 1:1 parity with BOOBYTE-SUPPORT-TEMPLATES.md Section 1 (P0 -> P1 CI/Security -> NOISE OTP/Publish/Bots -> P1 -> P2 -> NOISE default).
 export const OTP_CONTEXT_RE =
   /\b(?:verification\s+code|verify\s+code|otp|one-?time(?:\s+(?:pass)?code|\s+password)?|passcode|security\s+code|login\s+code|sign-?in\s+code|confirmation\s+code|2fa\s+code|two-?factor\s+code|auth(?:entication)?\s+code)\b/i;
@@ -416,8 +442,14 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
   const headers = { Authorization: `Bearer ${tokRes.token}` };
   const listUrl =
     `https://gmail.googleapis.com/gmail/v1/users/me/messages?includeSpamTrash=true&maxResults=${maxResults}&q=${encodeURIComponent(PRIORITY_GMAIL_QUERY)}`;
-  const listRes = await http(listUrl, { method: 'GET', headers, timeoutMs });
-  if (!listRes.ok) {
+  const pinnedListUrl =
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages?includeSpamTrash=true&maxResults=${maxResults}&q=${encodeURIComponent(PINNED_PRIORITY_GMAIL_QUERY)}`;
+
+  const [listRes, pinnedListRes] = await Promise.all([
+    http(listUrl, { method: 'GET', headers, timeoutMs }),
+    http(pinnedListUrl, { method: 'GET', headers, timeoutMs }).catch(() => ({ ok: false, status: 0, json: null })),
+  ]);
+  if (!listRes.ok && !pinnedListRes.ok) {
     const msg = listRes.json?.error?.message || `Gmail API HTTP ${listRes.status}`;
     return {
       ok: false,
@@ -433,10 +465,20 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
     };
   }
 
-  const msgRefs = Array.isArray(listRes.json?.messages) ? listRes.json.messages.slice(0, maxResults) : [];
-  const detailCalls = msgRefs.map(async (ref) => {
+  const recentRefs = listRes.ok && Array.isArray(listRes.json?.messages) ? listRes.json.messages.slice(0, maxResults) : [];
+  const pinnedRefs = pinnedListRes.ok && Array.isArray(pinnedListRes.json?.messages) ? pinnedListRes.json.messages.slice(0, maxResults) : [];
+  const recentIdSet = new Set(recentRefs.map((ref) => String(ref?.id || '').trim()).filter(Boolean));
+  const mergedRefs = [];
+  const seenRefIds = new Set();
+  for (const ref of [...recentRefs, ...pinnedRefs]) {
     const id = String(ref?.id || '').trim();
-    if (!id) return null;
+    if (!id || seenRefIds.has(id)) continue;
+    seenRefIds.add(id);
+    mergedRefs.push({ id, fromPinnedOnly: !recentIdSet.has(id) });
+    if (mergedRefs.length >= maxResults * 2) break;
+  }
+
+  const detailCalls = mergedRefs.map(async ({ id, fromPinnedOnly }) => {
     const detailUrl =
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}` +
       '?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date';
@@ -459,6 +501,11 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
     const unread = labelIds.includes('UNREAD');
     const cls = classifySupportEmail({ from, to, subject: rawSubject, snippet: rawSnippet, labelIds });
 
+    // Items fetched strictly from the pinned query beyond the newest-20 window are retained ONLY when P0 or P1
+    if (fromPinnedOnly && cls.priority !== 'P0' && cls.priority !== 'P1') {
+      return null;
+    }
+
     return {
       uid: `gmail:${id}`,
       id,
@@ -470,6 +517,7 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
       category: cls.category,
       folder: cls.folder,
       unread,
+      pinnedBeyondWindow: Boolean(fromPinnedOnly),
       from,
       to,
       subject,
@@ -494,6 +542,7 @@ export async function fetchGmailSupportInbox(config, secrets = {}, opts = {}) {
     p1: rawItems.filter((i) => i.priority === 'P1').length,
     p2: rawItems.filter((i) => i.priority === 'P2').length,
     noise: rawItems.filter((i) => i.priority === 'NOISE').length,
+    pinnedBeyondWindow: rawItems.filter((i) => i.pinnedBeyondWindow).length,
     spam: rawItems.filter((i) => i.folder === 'SPAM').length,
     promotions: rawItems.filter((i) => i.folder === 'PROMOTIONS').length,
     unread: rawItems.filter((i) => i.unread).length,

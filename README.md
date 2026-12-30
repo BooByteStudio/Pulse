@@ -178,6 +178,14 @@ Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key w
 
 ---
 
+## More Local-First Tools & Commercial License
+
+BooByte Pulse is part of BooByte Studio's zero-telemetry local-first suite alongside [ThreadDrift](https://boobyte.com/mcp) (AI drift/context-loss detector & MCP), [JOAT](https://boobyte.com/joat), [FireFly](https://boobyte.com/firefly), [Beam](https://boobyte.com/beam), and [Vox](https://boobyte.com/vox).
+
+Pulse is free forever under `AGPL-3.0-only` for personal and open-source local use. Teams, agencies, or supporters who want the **Pulse Commercial / Non-AGPL Rider**, watermark-free Live README SVG cards, and all BooByte Pro desktop apps can grab the unified **[$29.99 Founding Studio Pass](https://boobyte.com/pricing)**.
+
+---
+
 ## License & Trademarks
 
 - **Code:** GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](./LICENSE).

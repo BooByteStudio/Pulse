@@ -143,6 +143,25 @@ export function buildMilestoneSnippet(snap, flexState = {}, mode = 'social') {
   const primaryNpm = getPrimaryNpmItem(snap);
   const headline = String(flexState.headline || 'Launch & Growth Snapshot').trim();
 
+  if (mode === 'svg') {
+    const owner = ghOwner || 'BooByteStudio';
+    const topRepo = (snap?.platforms?.github?.repos || []).find((r) => r && r.ok)?.repo || 'Pulse';
+    const baseUrl = `https://boobyte.com/card/${encodeURIComponent(owner)}/${encodeURIComponent(topRepo)}.svg`;
+    const npmQuery = primaryNpm?.name ? `npm=${encodeURIComponent(primaryNpm.name)}&` : '';
+    const darkSrc = `${baseUrl}?${npmQuery}theme=signal-oled`;
+    const lightSrc = `${baseUrl}?${npmQuery}theme=daylight-paper`;
+    const altText = `${owner}/${topRepo} live stats powered by BooByte Pulse`;
+    return [
+      '<a href="https://github.com/BooByteStudio/Pulse">',
+      '  <picture>',
+      `    <source media="(prefers-color-scheme: dark)" srcset="${darkSrc}">`,
+      `    <source media="(prefers-color-scheme: light)" srcset="${lightSrc}">`,
+      `    <img alt="${altText}" src="${lightSrc}">`,
+      '  </picture>',
+      '</a>',
+    ].join('\n');
+  }
+
   if (mode === 'badge') {
     const pulseBadge =
       '[![Tracked with BooByte Pulse](https://img.shields.io/badge/Tracked_with-BooByte_Pulse-00E5FF?style=flat-square)](https://boobyte.com/pulse)';

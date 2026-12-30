@@ -25,10 +25,17 @@ import {
 } from '../src/growth-tracker.mjs';
 import { httpRequest } from '../src/http-client.mjs';
 import { MCP_TOOLS, createMcpDispatcher, sanitizeMcpPayload } from '../src/mcp-server.mjs';
-import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
+import {
+  DEFAULT_GITHUB_TIMEOUT_MS,
+  collectSnapshot,
+  createSnapshotCacheController,
+  replyToOfficialComment,
+  saveState,
+} from '../src/pulse-engine.mjs';
 import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
 import {
   GMAIL_READONLY_SCOPE,
+  PINNED_PRIORITY_GMAIL_QUERY,
   classifySupportEmail,
   fetchGmailSupportInbox,
   redactOtpCodes,
@@ -2556,7 +2563,7 @@ test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-onl
     const parsed = lines.map((line) => JSON.parse(line));
     assert.deepEqual(parsed.map((p) => p.id), [1, 2, 3, 4, 5, 6, 7]);
     assert.equal(parsed[0].result.serverInfo.name, 'boobyte-pulse');
-    assert.equal(parsed[0].result.serverInfo.version, '1.1.0');
+    assert.equal(parsed[0].result.serverInfo.version, '1.1.1');
     assert.equal(parsed[1].result.tools.length, 5);
     for (let i = 2; i < 7; i += 1) {
       assert.equal(parsed[i].result.isError, false);
@@ -2580,9 +2587,9 @@ test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-onl
   }
 });
 
-test('v1.1.0 release manifest (package.json, server.json, CHANGELOG.md) and Local AI / MCP Quick-Connect stay intact and CSP-safe', () => {
+test('v1.1.1 release manifest (package.json, server.json, CHANGELOG.md) and Local AI / MCP Quick-Connect stay intact and CSP-safe', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '1.1.0');
+  assert.equal(pkg.version, '1.1.1');
   assert.equal(pkg.mcpName, 'io.github.BooByteStudio/boobyte-pulse');
   assert.deepEqual(pkg.dependencies, {});
   assert.equal(pkg.files.includes('server.json'), true);
@@ -2607,6 +2614,7 @@ test('v1.1.0 release manifest (package.json, server.json, CHANGELOG.md) and Loca
   const changelogPath = path.join(REPO_ROOT, 'CHANGELOG.md');
   assert.equal(fs.existsSync(changelogPath), true, 'CHANGELOG.md must exist at repo root');
   const changelog = fs.readFileSync(changelogPath, 'utf8');
+  assert.equal(changelog.includes('## [1.1.1] - 2026-12-30'), true);
   assert.equal(changelog.includes('## [1.1.0] - 2026-12-30'), true);
   assert.equal(changelog.includes('- Unreleased'), false);
   assert.equal(changelog.includes('## [1.0.0] - 2026-12-28'), true);
@@ -2636,6 +2644,132 @@ test('v1.1.0 release manifest (package.json, server.json, CHANGELOG.md) and Loca
   assert.equal(topFold.includes('Administration: Read-only'), true, 'README top fold must highlight Fine-Grained PAT');
   assert.equal(topFold.includes('AGPL-3.0-only'), true, 'README top fold must highlight AGPL-3.0-only');
   assert.equal(topFold.includes('4 Precision Instrument themes'), true, 'README top fold must highlight 4 themes');
+  assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(html), false);
+  assert.equal(/innerHTML/i.test(js), false);
+});
+
+test('v1.1.1 stranger-first fixes: parallel GitHub traffic + 10s timeout, P0/P1 Gmail pinning beyond window, Live README SVG snippet, OS light auto-detect, collapsible Showdown, post-aha Star toast & ecosystem cross-link', async () => {
+  // 1. GitHub provider timeout budget raised to 10000ms + concurrent traffic fetching across repos 2..N
+  assert.equal(DEFAULT_GITHUB_TIMEOUT_MS, 10000);
+  const repos4 = ['Pulse', 'ThreadDrift', 'JOAT', 'FireFly'].map((name, i) => ({
+    name,
+    fork: false,
+    archived: false,
+    stargazers_count: 20 - i,
+    forks_count: 1,
+    watchers_count: 1,
+    open_issues_count: 0,
+    pushed_at: '2026-12-30T00:00:00Z',
+  }));
+  let inFlightTraffic = 0;
+  let maxInFlightTraffic = 0;
+  const ghParallel = await fetchGitHub(
+    { github: { owner: 'testorg', repos: [], prRepos: [], crawlerHitsPerAsset: 3 } },
+    { GITHUB_TOKEN: 'test_parallel_pat' },
+    {
+      http: async (url) => {
+        if (url.endsWith('/users/testorg')) return { ok: true, status: 200, headers: {}, json: { followers: 5 } };
+        if (url.includes('/users/testorg/repos')) return { ok: true, status: 200, headers: {}, json: repos4 };
+        if (url.includes('/releases?')) return { ok: true, status: 200, headers: {}, json: [] };
+        if (url.includes('/traffic/')) {
+          inFlightTraffic += 1;
+          if (inFlightTraffic > maxInFlightTraffic) maxInFlightTraffic = inFlightTraffic;
+          await new Promise((r) => setTimeout(r, 25));
+          inFlightTraffic -= 1;
+          if (url.endsWith('/views')) return { ok: true, status: 200, headers: {}, json: { count: 10, uniques: 4 } };
+          if (url.endsWith('/clones')) return { ok: true, status: 200, headers: {}, json: { count: 2, uniques: 1 } };
+          if (url.endsWith('/referrers')) return { ok: true, status: 200, headers: {}, json: [{ referrer: 'github.com', count: 5, uniques: 2 }] };
+        }
+        return { ok: false, status: 404, headers: {}, json: null };
+      },
+    }
+  );
+  assert.equal(ghParallel.ok, true);
+  assert.equal(ghParallel.traffic.available, true);
+  assert.equal(ghParallel.traffic.uniqueVisitors14d, 16);
+  assert.ok(maxInFlightTraffic >= 3, `Expected parallel GitHub traffic wave (maxInFlight >= 3), got ${maxInFlightTraffic}`);
+
+  // 2. Gmail Support Inbox pins unresolved P0 and P1 items beyond the newest-N window (and ignores extra NOISE)
+  assert.equal(PINNED_PRIORITY_GMAIL_QUERY.includes('from:dnb.com'), true);
+  assert.equal(PINNED_PRIORITY_GMAIL_QUERY.includes('from:mailer-daemon'), true);
+  const pinnedRes = await fetchGmailSupportInbox(
+    {},
+    { GOOGLE_OAUTH_CLIENT_ID: 'cid', GMAIL_OAUTH_REFRESH_TOKEN: 'rtok' },
+    {
+      maxResults: 2,
+      http: async (url) => {
+        if (url.includes('oauth2.googleapis.com/token')) {
+          return { ok: true, status: 200, json: { access_token: 'tok', expires_in: 3600 } };
+        }
+        if (url.includes('/users/me/messages?')) {
+          if (url.includes('in%3Ainbox')) {
+            return { ok: true, status: 200, json: { messages: [{ id: 'recent_1' }, { id: 'recent_2' }] } };
+          }
+          return { ok: true, status: 200, json: { messages: [{ id: 'old_p0' }, { id: 'old_p1_bounce' }, { id: 'old_noise' }] } };
+        }
+        const fixtures = {
+          recent_1: { from: 'promo@shop.example', subject: 'Weekly Sale', snippet: 'Deals', labelIds: ['CATEGORY_PROMOTIONS'], internalDate: '1798600000000' },
+          recent_2: { from: 'promo2@shop.example', subject: 'Another Sale', snippet: 'Deals 2', labelIds: ['CATEGORY_PROMOTIONS'], internalDate: '1798590000000' },
+          old_p0: { from: 'verify@iresearch.dnb.com', subject: 'D-U-N-S TruePic Action Required', snippet: 'Complete verification', labelIds: ['SPAM', 'UNREAD'], internalDate: '1798100000000' },
+          old_p1_bounce: { from: 'Mail Delivery Subsystem <mailer-daemon@googlemail.com>', subject: 'Delivery Status Notification (Failure)', snippet: 'Address not found', labelIds: ['INBOX', 'UNREAD'], internalDate: '1798050000000' },
+          old_noise: { from: 'bot@example.org', subject: 'Successfully published foo@1.0.0', snippet: 'Routine', labelIds: ['INBOX'], internalDate: '1798000000000' },
+        };
+        for (const [id, fx] of Object.entries(fixtures)) {
+          if (url.includes(`/messages/${id}?`)) {
+            return {
+              ok: true,
+              status: 200,
+              json: {
+                id,
+                threadId: `t_${id}`,
+                labelIds: fx.labelIds,
+                internalDate: fx.internalDate,
+                snippet: fx.snippet,
+                payload: { headers: [{ name: 'From', value: fx.from }, { name: 'Subject', value: fx.subject }] },
+              },
+            };
+          }
+        }
+        return { ok: false, status: 404, json: null };
+      },
+    }
+  );
+  assert.equal(pinnedRes.ok, true);
+  assert.equal(pinnedRes.counts.p0, 1);
+  assert.equal(pinnedRes.counts.p1, 1);
+  assert.equal(pinnedRes.counts.pinnedBeyondWindow, 2);
+  assert.equal(pinnedRes.items.some((i) => i.id === 'old_p0' && i.pinnedBeyondWindow === true), true);
+  assert.equal(pinnedRes.items.some((i) => i.id === 'old_p1_bounce' && i.category === 'Outreach Bounce' && i.pinnedBeyondWindow === true), true);
+  assert.equal(pinnedRes.items.some((i) => i.id === 'old_noise'), false, 'Extra NOISE from pinned query must not clutter inbox');
+
+  // 3. Live README SVG <picture> auto-switching Light/Dark snippet
+  const demo = buildDemoSnapshot('1.1.1');
+  const svgSnippet = buildMilestoneSnippet(demo, { preset: 'overview' }, 'svg');
+  assert.equal(svgSnippet.includes('<picture>'), true);
+  assert.equal(svgSnippet.includes('prefers-color-scheme: dark'), true);
+  assert.equal(svgSnippet.includes('prefers-color-scheme: light'), true);
+  assert.equal(svgSnippet.includes('https://boobyte.com/card/northwind-tools/sqlite-diff.svg?npm=sqlite-diff&theme=signal-oled'), true);
+  assert.equal(svgSnippet.includes('https://boobyte.com/card/northwind-tools/sqlite-diff.svg?npm=sqlite-diff&theme=daylight-paper'), true);
+  assert.equal(/[\u2013\u2014]/.test(svgSnippet), false);
+
+  // 4. OS light-mode auto-detect, collapsible empty Video Showdown, post-aha Star toast, and ecosystem cross-link
+  const themeInit = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'theme-init.js'), 'utf8');
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+  const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+
+  assert.equal(themeInit.includes('(prefers-color-scheme: light)'), true);
+  assert.equal(themeInit.includes("'daylight-paper'"), true);
+  assert.equal(js.includes('shouldCollapseBelowReleases'), true);
+  assert.equal(js.includes('releasesPanel.after(showdownPanel)'), true);
+  assert.equal(js.includes('showPostAhaStarToast'), true);
+  assert.equal(html.includes('id="btnSnippetSvg"'), true);
+  assert.equal(html.includes('https://boobyte.com/pricing'), true);
+  assert.equal(html.includes('ThreadDrift'), true);
+  assert.equal(html.includes('$29.99'), true);
+  assert.equal(readme.includes('https://boobyte.com/pricing'), true);
+  assert.equal(readme.includes('ThreadDrift'), true);
+  assert.equal(readme.includes('$29.99'), true);
   assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(html), false);
   assert.equal(/innerHTML/i.test(js), false);
 });
