@@ -52,7 +52,7 @@ npm start
 ## What It Does
 
 - **Zero-Key Release & Package Tracking:** Paste a bare handle or a full URL for GitHub (`torvalds` or `https://github.com/org/repo`), YouTube (`@handle` or channel URL), npm (`vite`, `@scope/pkg`, or `npmjs.com` URL), PyPI, or Docker Hub to load live numbers immediately without creating developer portal apps.
-- **Honest GitHub Asset Hits & 14-Day Repo Traffic:** Separates binary installers from checksums/manifests while transparently disclosing that public GitHub Release counts include automated `winget` validation VMs, AV scanners, and mirror bots. When configured with a `GITHUB_TOKEN` that has push/traffic access, Pulse also queries the GitHub Repo Traffic API for real **14-day unique visitors, clones, and top referrers**. Also tracks open/merged PRs in external package repos such as `microsoft/winget-pkgs`.
+- **Honest GitHub Asset Hits & 14-Day Repo Traffic:** Separates binary installers from checksums/manifests while transparently disclosing that public GitHub Release counts include automated `winget` validation VMs, AV scanners, and mirror bots. Public stars and releases need no token at all; when configured with an optional **Fine-Grained GitHub PAT** (`Selected repositories`, `Administration: Read-only` + `Metadata: Read-only`, short expiry, zero Code/Contents write access), Pulse also queries the GitHub Repo Traffic API for real **14-day unique visitors, clones, and top referrers**. Also tracks open/merged PRs in external package repos such as `microsoft/winget-pkgs`.
 - **Cross-Platform Video Showdown:** Clusters the same video across YouTube, Instagram Reels, Facebook Reels, TikTok, and X by normalized title tokens and a 72-hour publish window so you can compare views side by side in one row.
 - **Local HTML5 Canvas Share Cards (`1200x675` & `1080x1080`):** Exports pure `#000000` OLED PNG milestone cards locally in your browser. Revenue metrics are unchecked by default, and the `boobyte.com/pulse` footer credit is a persisted 1-click toggle.
 
@@ -70,7 +70,7 @@ GitHub's public `/releases` REST API exposes an integer `download_count` per rel
 To give you the clearest signal possible, Pulse shows both release asset breakdown and optional Repo Traffic side by side:
 
 1. **Separates binary installers from metadata:** Checksums and updater files (`SHA256SUMS.txt`, `.sha256`, `.sig`, `.blockmap`, `latest.yml`, manifests) are isolated under `CHK`, while actual packages/archives (`.exe`, `.msi`, `.msix`, `.apk`, `.aab`, `.dmg`, `.pkg`, `.AppImage`, `.deb`, `.rpm`, `.flatpak`, `.snap`, `.zip`, `.tar.gz`, `.7z`) are totaled under `Installer Asset Hits`, alongside a filtered figure that subtracts `crawlerHitsPerAsset` (default `3`, configurable from `0` to `20` in Settings).
-2. **Optional 14-day Unique Repo Traffic:** When you add a `GITHUB_TOKEN` with push/traffic read access in Settings & Vault, Pulse queries `/repos/:owner/:repo/traffic/views`, `/traffic/clones`, and `/traffic/popular/referrers` to display real **14-day unique GitHub visitors, unique cloners, and top referrers**. Without a token or on `403`, Pulse degrades cleanly with zero errors.
+2. **Optional 14-day Unique Repo Traffic (Least-Privilege PAT):** Public stars and release asset hits require **zero token**. To unlock `/repos/:owner/:repo/traffic/views`, `/traffic/clones`, and `/traffic/popular/referrers` for real **14-day unique GitHub visitors, unique cloners, and top referrers**, create a **Fine-Grained GitHub PAT** scoped strictly to **Selected repositories**, **`Administration: Read-only`** + **`Metadata: Read-only`**, with a **short expiration** and **zero Code/Contents write access**. Without a token or on `403`, Pulse degrades cleanly with zero errors.
 
 ---
 
@@ -78,7 +78,7 @@ To give you the clearest signal possible, Pulse shows both release asset breakdo
 
 | Source | Auth Required? | Endpoints & Scope |
 | :--- | :--- | :--- |
-| **GitHub Releases, Traffic & PRs** | Zero-key (`60/hr`), optional `GITHUB_TOKEN` (`5,000/hr` + 14d traffic) | Public repos, release asset hits, optional 14-day unique visitors/clones/referrers (`/traffic/*`), stars/forks/issues, external PR search, ETag `304` + rate-limit disk cache |
+| **GitHub Releases, Traffic & PRs** | Zero-key (`60/hr`, public stars/releases), optional Fine-Grained PAT (`5,000/hr` + 14d traffic; Selected repos, `Administration: Read-only` + `Metadata: Read-only`, short expiry, zero write) | Public repos, release asset hits, optional 14-day unique visitors/clones/referrers (`/traffic/*`), stars/forks/issues, external PR search, ETag `304` + rate-limit disk cache |
 | **npm / PyPI / Docker Hub** | Zero-key | `api.npmjs.org` (30d/7d, scoped & unscoped), `pypistats.org` (30d/7d), `hub.docker.com` (pulls & stars) |
 | **YouTube** | Zero-key Atom feed, optional `YOUTUBE_DATA_API_KEY` | Resolves `@handle`, channel URL, or `UC...` ID; Data API v3 adds subscriber count and comment inbox |
 | **Instagram Business** | Optional Meta Graph API v22.0 | Auto-detects IG Business ID from Meta token; Reel `views` & `reach` (`instagram_manage_insights`), comments, direct replies |

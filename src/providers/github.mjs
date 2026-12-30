@@ -4,7 +4,9 @@ import path from 'node:path';
 import { httpRequest, safeNum, safeTime } from '../http-client.mjs';
 
 export const GITHUB_CACHE_TTL_MS = 5 * 60 * 1000;
-export const GITHUB_CACHE_SCHEMA_VERSION = 4;
+export const GITHUB_CACHE_SCHEMA_VERSION = 5;
+export const GITHUB_TRAFFIC_SCOPE_HINT =
+  'Use a Fine-Grained PAT: Selected repos + Administration: Read-only + short expiry (zero write access)';
 
 export function isInstallerAsset(name) {
   const s = String(name || '').trim().toLowerCase();
@@ -193,6 +195,7 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     available: false,
     trafficUnavailable: true,
     reason: 'unconfigured',
+    scopeHint: GITHUB_TRAFFIC_SCOPE_HINT,
     views14d: 0,
     uniqueVisitors14d: 0,
     clones14d: 0,
@@ -208,6 +211,7 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
       handle: 'Not configured',
       url: 'https://github.com',
       error: 'Add your GitHub username or org in Setup to track releases, stars, asset hits, and 14-day repo traffic.',
+      scopeHint: GITHUB_TRAFFIC_SCOPE_HINT,
       stats: emptyStats,
       traffic: emptyTraffic,
       repos: [],
@@ -453,12 +457,14 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
   );
 
   // Optional GitHub Repo Traffic API (/traffic/views, /traffic/clones, /traffic/popular/referrers)
-  // Requires a GITHUB_TOKEN with push/traffic access; degrades cleanly with trafficUnavailable=true if unauthenticated or 403.
+  // Recommended: Fine-Grained PAT (Selected repos + Administration: Read-only + Metadata: Read-only + short expiry, zero write access).
+  // Degrades cleanly with trafficUnavailable=true and scopeHint if unauthenticated or 403.
   const trafficByRepo = new Map();
   let trafficSummary = {
     available: false,
     trafficUnavailable: true,
     reason: ghToken ? 'no_repos' : 'token_required',
+    scopeHint: GITHUB_TRAFFIC_SCOPE_HINT,
     views14d: 0,
     uniqueVisitors14d: 0,
     clones14d: 0,
@@ -522,13 +528,16 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
       trafficSummary.available = true;
       trafficSummary.trafficUnavailable = false;
       trafficSummary.reason = '';
+      trafficSummary.scopeHint = '';
       trafficSummary.topReferrers = [...referrerMap.values()]
         .sort((a, b) => (b.uniques - a.uniques) || (b.count - a.count))
         .slice(0, 8);
     } else if (sawForbidden) {
       trafficSummary.reason = 'push_scope_required';
+      trafficSummary.scopeHint = GITHUB_TRAFFIC_SCOPE_HINT;
     } else {
       trafficSummary.reason = 'unavailable';
+      trafficSummary.scopeHint = GITHUB_TRAFFIC_SCOPE_HINT;
     }
   }
 
@@ -590,6 +599,7 @@ export async function fetchGitHub(config, secrets = {}, opts = {}) {
     rateLimited,
     rateLimitRemaining: minRateLimitRemaining,
     error: !userRes.ok && !repoResults.some((r) => r.ok) ? (userRes.json?.message || 'GitHub API unavailable') : '',
+    scopeHint: trafficSummary.scopeHint,
     stats,
     traffic: trafficSummary,
     assetHitsNote: 'Public GitHub Release asset counts include automated winget validation VMs, AV scanners, and mirror bots (not verified human installs).',

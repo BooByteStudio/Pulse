@@ -160,6 +160,7 @@ export function buildDemoSnapshot(version = '1.0.0') {
       available: true,
       trafficUnavailable: false,
       reason: '',
+      scopeHint: '',
       views14d: 4820,
       uniqueVisitors14d: 1490,
       clones14d: 312,

@@ -11,7 +11,7 @@ const PLATFORM_META = {
 };
 
 const VAULT_SPEC = [
-  { key: 'GITHUB_TOKEN', label: 'GitHub Personal Access Token (optional, 5,000/hr + 14d Repo Traffic w/ push scope)' },
+  { key: 'GITHUB_TOKEN', label: 'GitHub Fine-Grained PAT (optional: Selected repos + Administration: Read-only + Metadata: Read-only + short expiry, zero write access; public stars/releases need no token)' },
   { key: 'YOUTUBE_DATA_API_KEY', label: 'YouTube Data API v3 Key (optional, unlocks subs & comments)' },
   { key: 'GOOGLE_OAUTH_CLIENT_ID', label: 'Google OAuth Client ID (optional, local PKCE for YouTube & Gmail Read-Only)' },
   { key: 'GOOGLE_OAUTH_CLIENT_SECRET', label: 'Google OAuth Client Secret (optional, for local Google PKCE)' },
@@ -422,7 +422,9 @@ function renderReleasesAndPackages(snap) {
     } else {
       const s = gh.stats || {};
       const hd = gh.historyDeltas || {};
-      const tr = gh.traffic || { available: false, trafficUnavailable: true, reason: 'token_required', topReferrers: [] };
+      const defaultScopeHint = 'Use a Fine-Grained PAT: Selected repos + Administration: Read-only + short expiry (zero write access)';
+      const tr = gh.traffic || { available: false, trafficUnavailable: true, reason: 'token_required', scopeHint: defaultScopeHint, topReferrers: [] };
+      const trafficScopeHint = tr.scopeHint || gh.scopeHint || defaultScopeHint;
       const assetHitsNote = gh.assetHitsNote || 'Public GitHub Release asset counts include automated winget validation VMs, AV scanners, and mirror bots (not verified human installs).';
       const formulaTip = `${assetHitsNote} Filtered asset hits exclude checksums/manifests and subtract a configurable offset (${s.crawlerHitsPerAsset ?? 3} per installer asset, adjustable 0 to 20 in Settings).`;
 
@@ -433,9 +435,7 @@ function renderReleasesAndPackages(snap) {
           : 'Token Needed';
       const trafficMetricSub = tr.available
         ? `${fmtInt(tr.views14d)} views | ${fmtInt(tr.uniqueCloners14d)} unique cloners`
-        : tr.reason === 'push_scope_required'
-          ? 'Token needs push/traffic read scope'
-          : 'Add GITHUB_TOKEN in Vault for 14d traffic';
+        : 'Fine-Grained PAT: Selected repos + Admin: Read-only';
 
       const strip = el(
         'div',
@@ -467,9 +467,14 @@ function renderReleasesAndPackages(snap) {
         el(
           'div',
           { class: 'mini-metric' },
-          el('div', { class: 'mini-metric-label', text: '14d Unique GH Visitors' }),
+          el(
+            'div',
+            { class: 'mini-metric-label' },
+            '14d Unique GH Visitors',
+            !tr.available ? el('span', { class: 'help-badge', title: trafficScopeHint, text: '?' }) : null
+          ),
           el('div', { class: 'mini-metric-val', text: trafficMetricVal }),
-          el('div', { class: 'mini-metric-sub', text: trafficMetricSub })
+          el('div', { class: 'mini-metric-sub', title: tr.available ? '' : trafficScopeHint, text: trafficMetricSub })
         ),
         el(
           'div',
@@ -499,9 +504,8 @@ function renderReleasesAndPackages(snap) {
         refWrap.appendChild(
           el('span', {
             class: 'pill',
-            text: tr.reason === 'push_scope_required'
-              ? 'Repo Traffic API: push/traffic scope required'
-              : 'Repo Traffic API: optional GITHUB_TOKEN unlocks 14d unique visitors',
+            title: trafficScopeHint,
+            text: `14d Traffic: ${trafficScopeHint}`,
           })
         );
       }

@@ -2114,6 +2114,11 @@ test('fetchGitHub queries 14-day Repo Traffic API when token has access and degr
   assert.equal(unauthRes.traffic.available, false);
   assert.equal(unauthRes.traffic.trafficUnavailable, true);
   assert.equal(unauthRes.traffic.reason, 'token_required');
+  assert.equal(
+    unauthRes.traffic.scopeHint,
+    'Use a Fine-Grained PAT: Selected repos + Administration: Read-only + short expiry (zero write access)'
+  );
+  assert.equal(unauthRes.scopeHint, unauthRes.traffic.scopeHint);
   assert.match(unauthRes.assetHitsNote, /winget/i);
 
   // 2. Authenticated without push/traffic scope (403): short-circuits after first repo, zero fatal error
@@ -2128,6 +2133,10 @@ test('fetchGitHub queries 14-day Repo Traffic API when token has access and degr
   assert.equal(forbiddenRes.traffic.available, false);
   assert.equal(forbiddenRes.traffic.trafficUnavailable, true);
   assert.equal(forbiddenRes.traffic.reason, 'push_scope_required');
+  assert.equal(
+    forbiddenRes.traffic.scopeHint,
+    'Use a Fine-Grained PAT: Selected repos + Administration: Read-only + short expiry (zero write access)'
+  );
 
   // 3. Authenticated with push/traffic access: aggregates views, uniques, clones, and merges top referrers
   const okRes = await fetchGitHub(
@@ -2168,6 +2177,8 @@ test('fetchGitHub queries 14-day Repo Traffic API when token has access and degr
   assert.equal(okRes.ok, true);
   assert.equal(okRes.traffic.available, true);
   assert.equal(okRes.traffic.trafficUnavailable, false);
+  assert.equal(okRes.traffic.scopeHint, '');
+  assert.equal(okRes.scopeHint, '');
   assert.equal(okRes.traffic.views14d, 500);
   assert.equal(okRes.traffic.uniqueVisitors14d, 220);
   assert.equal(okRes.traffic.clones14d, 45);
@@ -2199,6 +2210,15 @@ test('Honest GitHub Asset Hits labels and subtle Star on GitHub CTA (UI header/f
 
   // Strict CSP hygiene in ui/index.html (zero inline style or event handlers)
   assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(indexHtml), false, 'ui/index.html must keep strict CSP without inline styles or handlers');
+
+  // Least-privilege Fine-Grained GitHub PAT guidance in UI Settings and README
+  const readmeMd = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+  for (const [name, content] of [['ui/index.html', indexHtml], ['ui/app.js', appJs], ['README.md', readmeMd]]) {
+    assert.equal(content.includes('Fine-Grained'), true, `${name} must recommend a Fine-Grained GitHub PAT`);
+    assert.equal(content.includes('Administration: Read-only'), true, `${name} must specify Administration: Read-only`);
+    assert.equal(content.includes('Metadata: Read-only'), true, `${name} must specify Metadata: Read-only`);
+    assert.equal(/zero.*write/i.test(content), true, `${name} must note zero write access`);
+  }
 });
 
 test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, zero buzzword copy', () => {
