@@ -15,6 +15,8 @@ BooByte Pulse runs strictly on `127.0.0.1` with **0 runtime npm dependencies**, 
 
 **Watch the 2-minute 4K walkthrough (v1.0.0 Windows installer & setup):** [BooByte Pulse v1.0.0 Launch Demo on YouTube](https://www.youtube.com/watch?v=mdaYaF6TC1Y) | [Windows Installer Release (`v1.0.0`)](https://github.com/BooByteStudio/Pulse/releases/tag/v1.0.0)
 
+![BooByte Pulse Live Demo (Signal OLED, Daylight Paper Light Mode, Flex Card, and MCP)](docs/demo.gif)
+
 ![BooByte Pulse Dashboard](docs/screenshot-dashboard.png)
 
 ---
