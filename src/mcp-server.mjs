@@ -349,6 +349,16 @@ export function createMcpDispatcher({
     if (name === 'pulse_get_snapshot') {
       payload = await loadSnapshot({ refresh: Boolean(safeArgs.refresh), demo: Boolean(safeArgs.demo) });
     } else if (name === 'pulse_get_inbox') {
+      if (safeArgs.limit !== undefined && (typeof safeArgs.limit !== 'number' || !Number.isInteger(safeArgs.limit) || safeArgs.limit < 1 || safeArgs.limit > 100)) {
+        const err = new Error('Invalid limit: must be an integer between 1 and 100');
+        err.code = -32602;
+        throw err;
+      }
+      if (safeArgs.priority !== undefined && typeof safeArgs.priority !== 'string') {
+        const err = new Error('Invalid priority: must be a string (all, P0, or P1)');
+        err.code = -32602;
+        throw err;
+      }
       payload = await loadInbox({ priority: safeArgs.priority, limit: safeArgs.limit });
     } else if (name === 'pulse_get_showdown') {
       payload = await loadShowdown({ sortBy: safeArgs.sortBy });
@@ -440,6 +450,13 @@ export function createMcpDispatcher({
         const result = await callTool(toolName, toolArgs);
         return { jsonrpc: '2.0', id, result };
       } catch (err) {
+        if (err?.code === -32602) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: scrubSensitiveText(err?.message || 'Invalid params') },
+          };
+        }
         return {
           jsonrpc: '2.0',
           id,

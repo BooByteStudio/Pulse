@@ -3,7 +3,16 @@
 [![CI](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-FF4F17.svg)](./LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-22E58A.svg)](./package.json)
+[![MCP Security Grade A+](https://boobyte.com/badge/mcp-audit/BooByteStudio/Pulse.svg)](https://boobyte.com/mcp-audit?repo=BooByteStudio%2FPulse)
 [![BooByte Pulse MCP server - quality and maintenance score on Glama](https://glama.ai/mcp/servers/BooByteStudio/Pulse/badges/score.svg)](https://glama.ai/mcp/servers/BooByteStudio/Pulse)
+
+<a href="https://boobyte.com/card">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://boobyte.com/card/BooByteStudio/Pulse.svg?theme=signal-oled&npm=boobyte-pulse">
+    <source media="(prefers-color-scheme: light)" srcset="https://boobyte.com/card/BooByteStudio/Pulse.svg?theme=daylight-paper&npm=boobyte-pulse">
+    <img alt="BooByte Pulse Live Telemetry Card" src="https://boobyte.com/card/BooByteStudio/Pulse.svg?theme=signal-oled&npm=boobyte-pulse">
+  </picture>
+</a>
 
 **Zero-dependency local-first analytics dashboard + read-only OTP-safe MCP server (`AGPL-3.0-only`).**
 
