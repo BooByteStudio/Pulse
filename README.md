@@ -45,7 +45,41 @@ npm start
 | `--no-open` | Start the loopback server without opening a browser tab |
 | `--check-only` | Print compact JSON deltas since your last saved baseline and exit |
 | `--mark-seen` | Save current totals and comment IDs as the seen baseline and exit |
+| `--mcp` | Run zero-dependency, read-only, OTP-safe MCP server over stdio for local AI agents |
 | `--data-dir <dir>` | Custom directory for local config and encrypted vault (`BOOBYTE_PULSE_DATA_DIR`) |
+
+---
+
+## Use With Local AI Agents (Zero-Dependency Read-Only MCP Server)
+
+Give **Claude Code**, **Cursor**, **Antigravity**, **OpenCode / SAI**, **LM Studio**, or **Ollama** agents direct, token-cheap access to your release stats, Video Showdown, Growth Monitor, and triaged support inbox without ever handing an LLM your raw OAuth tokens, vault keys, or 2FA codes:
+
+- **Zero scraping tokens & zero runtime dependencies:** Pure Node.js JSON-RPC 2.0 over stdio (`0` external npm packages). Reads from your live `127.0.0.1:8791` cache when running, or runs in-process automatically when the web UI is closed.
+- **Strictly read-only (0 write/mutation tools):** No tool can post comments, edit drafts, modify config, or send email.
+- **Automatic OTP / 2FA & secret scrubbing:** Strips 4-to-8-digit verification codes, magic login/verification links, and any credential keys before returning JSON to the LLM (`OTP_LEAK_COUNT=0`).
+
+Drop this single block into your MCP client config (or click `[MCP]` / `Ctrl+K -> [MCP Config]` inside the Pulse dashboard):
+
+```json
+{
+  "mcpServers": {
+    "boobyte-pulse": {
+      "command": "npx",
+      "args": ["-y", "boobyte-pulse", "--mcp"]
+    }
+  }
+}
+```
+
+### Read-Only MCP Tools
+
+| Tool | Arguments | What It Returns |
+| :--- | :--- | :--- |
+| `pulse_get_snapshot` | `refresh?: boolean`, `demo?: boolean` | Full sanitized metrics, deltas, GitHub Asset Hits & 14-day Repo Traffic, npm/PyPI/Docker, YouTube, Meta, TikTok, X, and runtime telemetry |
+| `pulse_get_inbox` | `priority?: "all"\|"P0"\|"P1"`, `limit?: number` | Read-only support triage inbox + outside social comments with OTP/2FA codes and verification links strictly redacted |
+| `pulse_get_showdown` | `sortBy?: "total"\|"yt"\|"ig"\|"fb"\|"tt"\|"x"` | Cross-Platform Video Showdown matrix sorted by chosen metric |
+| `pulse_get_growth` | *(none)* | Growth & Distribution Monitor (`winget` PRs, directories, outreach waves, funnel health, wait-walls) |
+| `pulse_get_drafts` | *(none)* | Locally staged drafts from `drafts.json` with hygiene lint status |
 
 ---
 

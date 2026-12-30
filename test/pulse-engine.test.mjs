@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -24,6 +24,7 @@ import {
   parsePackagePrLive,
 } from '../src/growth-tracker.mjs';
 import { httpRequest } from '../src/http-client.mjs';
+import { MCP_TOOLS, createMcpDispatcher, sanitizeMcpPayload } from '../src/mcp-server.mjs';
 import { collectSnapshot, createSnapshotCacheController, replyToOfficialComment, saveState } from '../src/pulse-engine.mjs';
 import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
 import {
@@ -2337,6 +2338,215 @@ test('server serves zero-flash /theme-init.js with strict CSP and application/ja
     assert.equal(res.text.includes('boobyte_pulse_theme'), true);
   } finally {
     await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('MCP server enforces strict read-only tools, scrubs OTPs/verify-links/secrets, and handles live loopback + in-process fallback', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  try {
+    // 1. Verify exact 5 read-only tools and zero write/mutation tools
+    assert.deepEqual(
+      MCP_TOOLS.map((t) => t.name),
+      ['pulse_get_snapshot', 'pulse_get_inbox', 'pulse_get_showdown', 'pulse_get_growth', 'pulse_get_drafts']
+    );
+    for (const tool of MCP_TOOLS) {
+      assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} must advertise readOnlyHint=true`);
+      assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} must advertise destructiveHint=false`);
+      assert.equal(/(?:write|delete|post|reply|update|create|send|save|clear|mutate)/i.test(tool.name), false);
+    }
+
+    // 2. Unit-test recursive sanitizer on dirty secrets + OTP + verification link payload
+    const dirty = {
+      ok: true,
+      access_token: 'super_secret_access',
+      GMAIL_OAUTH_REFRESH_TOKEN: '1//0g_secret_refresh',
+      subject: '849201 is your GitHub verification code',
+      snippet: 'Click https://accounts.example.com/verify?token=abc123secret or use Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig with ghp_FakeSecretToken1234567890123456',
+      publicUrl: 'https://github.com/BooByteStudio/Pulse',
+    };
+    const cleaned = sanitizeMcpPayload(dirty);
+    const cleanedText = JSON.stringify(cleaned);
+    assert.equal('access_token' in cleaned, false);
+    assert.equal('GMAIL_OAUTH_REFRESH_TOKEN' in cleaned, false);
+    assert.equal(cleanedText.includes('849201'), false);
+    assert.equal(cleanedText.includes('abc123secret'), false);
+    assert.equal(cleanedText.includes('super_secret_access'), false);
+    assert.equal(cleanedText.includes('ghp_FakeSecretToken1234567890123456'), false);
+    assert.equal(cleanedText.includes('[REDACTED-OTP]'), true);
+    assert.equal(cleanedText.includes('[REDACTED-VERIFY-LINK]'), true);
+    assert.equal(cleanedText.includes('[REDACTED-SECRET]'), true);
+    assert.equal(cleaned.publicUrl, 'https://github.com/BooByteStudio/Pulse');
+
+    // 3. Dispatcher lifecycle + all 5 tools with simulated dirty loopback inbox payload
+    const dispatcher = createMcpDispatcher({
+      port: 8791,
+      store,
+      demoMode: false,
+      loopbackFetch: async ({ reqPath }) => {
+        if (reqPath.startsWith('/api/inbox')) {
+          return {
+            ok: true,
+            status: 200,
+            json: {
+              ok: true,
+              demoMode: false,
+              checkedAt: '2026-12-29T12:00:00Z',
+              supportInbox: {
+                ok: true,
+                readOnly: true,
+                counts: { total: 2, p0: 1, p1: 1, p2: 0 },
+                items: [
+                  {
+                    id: 'm1',
+                    priority: 'P0',
+                    subject: '774921 is your login code',
+                    snippet: 'Verify at https://login.example.com/magic?otp=774921&token=xyz999',
+                    refresh_token: 'never_expose_me',
+                  },
+                  {
+                    id: 'm2',
+                    priority: 'P1',
+                    subject: 'Console.dev inquiry',
+                    snippet: 'Love BooByte Pulse!',
+                  },
+                ],
+              },
+              comments: [{ id: 'c1', platform: 'youtube', text: 'Great release!' }],
+            },
+          };
+        }
+        return { ok: false, status: 0, json: null };
+      },
+      collectFn: async () => ({ ...buildDemoSnapshot('1.0.0'), demoMode: false }),
+    });
+
+    const initReply = await dispatcher.handleMessage({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2024-11-05', clientInfo: { name: 'test-client', version: '1.0' } },
+    });
+    assert.equal(initReply.result.protocolVersion, '2024-11-05');
+    assert.equal(initReply.result.serverInfo.name, 'boobyte-pulse');
+    assert.ok(initReply.result.capabilities.tools);
+
+    // Notification returns null (never emits a response)
+    const notifReply = await dispatcher.handleMessage({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    assert.equal(notifReply, null);
+
+    const pingReply = await dispatcher.handleMessage({ jsonrpc: '2.0', id: 2, method: 'ping' });
+    assert.deepEqual(pingReply.result, {});
+
+    const listReply = await dispatcher.handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
+    assert.equal(listReply.result.tools.length, 5);
+
+    // pulse_get_inbox filters P0 and strictly redacts OTP + magic link + refresh_token
+    const inboxReply = await dispatcher.handleMessage({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'pulse_get_inbox', arguments: { priority: 'P0', limit: 5 } },
+    });
+    assert.equal(inboxReply.result.isError, false);
+    const inboxText = inboxReply.result.content[0].text;
+    assert.equal(inboxText.includes('774921'), false, 'MCP inbox must leak zero OTP digits');
+    assert.equal(inboxText.includes('xyz999'), false, 'MCP inbox must leak zero verification link tokens');
+    assert.equal(inboxText.includes('never_expose_me'), false, 'MCP inbox must strip secret fields');
+    const inboxJson = JSON.parse(inboxText);
+    assert.equal(inboxJson.supportInbox.items.length, 1);
+    assert.equal(inboxJson.supportInbox.items[0].priority, 'P0');
+
+    // pulse_get_showdown sorts cleanly by chosen platform column
+    const sdReply = await dispatcher.handleMessage({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: { name: 'pulse_get_showdown', arguments: { sortBy: 'tt' } },
+    });
+    const sdJson = JSON.parse(sdReply.result.content[0].text);
+    assert.equal(sdJson.sortBy, 'tt');
+    assert.ok(sdJson.rows.length >= 2);
+    assert.ok((sdJson.rows[0].byPlatform.tiktok?.views || 0) >= (sdJson.rows[1].byPlatform.tiktok?.views || 0));
+
+    // Unknown tool & unknown method error codes
+    const badTool = await dispatcher.handleMessage({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'pulse_delete_everything', arguments: {} },
+    });
+    assert.equal(badTool.error.code, -32602);
+
+    const badMethod = await dispatcher.handleMessage({ jsonrpc: '2.0', id: 7, method: 'resources/write' });
+    assert.equal(badMethod.error.code, -32601);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-only tools with zero stdout pollution', async () => {
+  const dir = makeTempDir();
+  const binPath = path.join(REPO_ROOT, 'bin', 'boobyte-pulse.mjs');
+  try {
+    const child = spawn(process.execPath, [binPath, '--mcp', '--demo', '--data-dir', dir], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    let stdoutBuf = '';
+    let stderrBuf = '';
+    child.stdout.on('data', (d) => { stdoutBuf += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { stderrBuf += d.toString('utf8'); });
+
+    const requests = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'pulse_get_snapshot', arguments: { demo: true } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'pulse_get_inbox', arguments: { priority: 'all', limit: 10 } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'pulse_get_showdown', arguments: { sortBy: 'total' } } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'pulse_get_growth', arguments: {} } },
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'pulse_get_drafts', arguments: {} } },
+    ];
+    child.stdin.end(requests.map((r) => JSON.stringify(r)).join('\n') + '\n');
+
+    const exitCode = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(`MCP stdio child timed out. stderr=${stderrBuf}`));
+      }, 10000);
+      child.on('error', (err) => { clearTimeout(timer); reject(err); });
+      child.on('close', (code) => { clearTimeout(timer); resolve(code); });
+    });
+
+    assert.equal(exitCode, 0, `Expected exit 0, got ${exitCode}. stderr=${stderrBuf}`);
+    const lines = stdoutBuf.trim().split(/\r?\n/).filter(Boolean);
+    assert.equal(lines.length, 7, `Expected 7 JSON-RPC responses (no banner, no notif reply), got ${lines.length}`);
+
+    const parsed = lines.map((line) => JSON.parse(line));
+    assert.deepEqual(parsed.map((p) => p.id), [1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(parsed[0].result.serverInfo.name, 'boobyte-pulse');
+    assert.equal(parsed[1].result.tools.length, 5);
+    for (let i = 2; i < 7; i += 1) {
+      assert.equal(parsed[i].result.isError, false);
+      const bodyObj = JSON.parse(parsed[i].result.content[0].text);
+      assert.equal(bodyObj.ok, true);
+    }
+
+    // Verify UI & README expose MCP config copy and --mcp docs
+    const html = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+    const js = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+    const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+    assert.equal(html.includes('id="btnCopyMcpConfig"'), true);
+    assert.equal(js.includes('MCP_CLIENT_CONFIG_SNIPPET'), true);
+    assert.equal(js.includes('--mcp'), true);
+    assert.equal(readme.includes('npx'), true);
+    assert.equal(readme.includes('--mcp'), true);
+    assert.equal(readme.includes('pulse_get_snapshot'), true);
+    assert.equal(readme.includes('pulse_get_inbox'), true);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

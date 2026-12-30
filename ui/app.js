@@ -145,6 +145,18 @@ const DRAFT_PLATFORM_LABELS = {
   x: 'X',
 };
 const OFFICIAL_SLOGAN = "BooByte: programming, apps, tech news, and reviews that's scary good!";
+const MCP_CLIENT_CONFIG_SNIPPET = JSON.stringify(
+  {
+    mcpServers: {
+      'boobyte-pulse': {
+        command: 'npx',
+        args: ['-y', 'boobyte-pulse', '--mcp'],
+      },
+    },
+  },
+  null,
+  2
+);
 
 const state = {
   snapshot: null,
@@ -575,6 +587,7 @@ function getPaletteCommands() {
     { id: 'jump-5', label: 'Jump: [5] Unified Comment & Support Inbox', hint: '5', run: () => jumpToSection('inboxPanel') },
     { id: 'tab-support', label: 'Open Headless Support Inbox Tab', hint: 'INBOX', run: () => { state.inboxTab = 'support'; if (state.snapshot) { renderInbox(state.snapshot); renderSupportInbox(state.snapshot); } jumpToSection('inboxPanel'); } },
     { id: 'tab-drafts', label: 'Open Local Draft Queue Tab', hint: 'Q', run: () => { state.inboxTab = 'drafts'; if (state.snapshot) updateInboxTabUi(state.snapshot); renderDraftQueue(); jumpToSection('inboxPanel'); } },
+    { id: 'copy-mcp', label: '[MCP Config] Copy Read-Only MCP Server JSON (npx --mcp)', hint: 'MCP', run: () => copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied read-only MCP server JSON config.') },
     { id: 'copy-curl', label: 'Copy Agent Snapshot curl Command', hint: 'C', run: () => copyClipboardPayload(buildCurlCommand('/api/snapshot'), $('btnCopySnapCurl'), 'Copied snapshot curl command.') },
     { id: 'copy-json', label: 'Copy Full Snapshot JSON', hint: 'E', run: () => copyClipboardPayload(buildJsonPayload('snapshot'), $('btnCopySnapJson'), 'Copied snapshot JSON.') },
     { id: 'flex', label: 'Open OLED Flex Card PNG Studio', hint: 'F', run: () => openFlexModal() },
@@ -3036,6 +3049,10 @@ function wireEvents() {
   $('btnSettings').addEventListener('click', () => openSettingsModal());
   $('btnDemoToggle').addEventListener('click', () => setDemoMode(!state.demoMode));
   $('btnConnectFromDemo').addEventListener('click', () => openOnboardingModal());
+
+  $('btnCopyMcpConfig')?.addEventListener('click', () => {
+    copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied read-only MCP server JSON config.');
+  });
 
   // 1-Click [Copy curl] & [Copy JSON] micro-actions across panels
   for (const btn of document.querySelectorAll('[data-copy-curl]')) {

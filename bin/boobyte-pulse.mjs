@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import http from 'node:http';
 import process from 'node:process';
 import { createConfigStore } from '../src/config-store.mjs';
+import { startStdioMcpServer } from '../src/mcp-server.mjs';
 import { PULSE_VERSION, collectSnapshot, saveState } from '../src/pulse-engine.mjs';
 import { createPulseServer } from '../src/server.mjs';
 
@@ -14,6 +15,7 @@ function parseArgs(argv) {
     noOpen: false,
     checkOnly: false,
     markSeen: false,
+    mcp: false,
     dataDir: null,
     help: false,
     version: false,
@@ -26,6 +28,7 @@ function parseArgs(argv) {
     if (t === '--no-open') { args.noOpen = true; continue; }
     if (t === '--check-only') { args.checkOnly = true; continue; }
     if (t === '--mark-seen') { args.markSeen = true; continue; }
+    if (t === '--mcp') { args.mcp = true; continue; }
     if (t === '--port' && i + 1 < argv.length) {
       i += 1;
       const p = Number(argv[i]);
@@ -139,6 +142,7 @@ async function main() {
     console.log('  --no-open         Start server without automatically opening browser');
     console.log('  --check-only      Print JSON delta summary for silent background watchers and exit');
     console.log('  --mark-seen       Save current snapshot as seen baseline and exit');
+    console.log('  --mcp             Run zero-dependency read-only OTP-safe MCP server over stdio');
     console.log('  --data-dir <dir>  Custom directory for config & encrypted local vault');
     console.log('  --version, -v     Show version');
     console.log('  --help, -h        Show help');
@@ -146,6 +150,11 @@ async function main() {
   }
 
   const store = args.dataDir ? createConfigStore(args.dataDir) : createConfigStore();
+
+  if (args.mcp) {
+    startStdioMcpServer({ port: args.port, store, demoMode: args.demo });
+    return;
+  }
 
   if (args.checkOnly || args.markSeen) {
     const snap = await collectSnapshot({ store, demoMode: args.demo });
