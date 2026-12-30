@@ -24,6 +24,8 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="btnCmdPalette" type="button" class="btn" title="Open Command Palette (Ctrl+K or /)">Cmd+K</button>
+        <button id="btnDenseToggle" type="button" class="btn mono" aria-pressed="false" title="Toggle compact dense density ([D])">[DENSE]</button>
         <button id="btnFlexCard" type="button" class="btn btn-primary">Flex Card PNG</button>
         <button id="btnDemoToggle" type="button" class="btn btn-gold">Demo Mode</button>
         <button id="btnSettings" type="button" class="btn">Settings &amp; Vault</button>
@@ -38,62 +40,74 @@
         <span id="statusText">Loading latest snapshot...</span>
         <button id="btnConnectFromDemo" type="button" class="btn btn-sm btn-primary hidden">Connect Your Accounts (10s)</button>
       </div>
-      <div id="quickLinks" class="status-links"></div>
+      <div class="status-links">
+        <button id="btnCopySnapCurl" type="button" class="micro-btn" data-copy-curl="/api/snapshot">[Copy curl]</button>
+        <button id="btnCopySnapJson" type="button" class="micro-btn" data-copy-json="snapshot">[Copy JSON]</button>
+        <button id="btnShortcuts" type="button" class="micro-btn" title="Keyboard shortcuts ([?])">[?]</button>
+        <div id="quickLinks" class="status-links"></div>
+      </div>
     </section>
 
-    <section class="kpi-grid" aria-label="Top Metrics">
-      <article class="kpi-card accent-cyan">
+    <section id="kpiSection" class="kpi-grid" aria-label="Top Metrics">
+      <article class="kpi-card kpi-card-primary">
         <div class="kpi-label">
-          <span>Total Tracked Views</span>
+          <span class="kpi-label-main"><span class="kpi-label-dot"></span><span>Total Tracked Views</span></span>
           <span id="kpiViewsDelta" class="delta-flat">0</span>
         </div>
         <div class="kpi-value-row">
           <div id="kpiViews" class="kpi-value">0</div>
         </div>
         <div id="kpiViewsSub" class="kpi-sub">Video views across active platforms</div>
+        <div id="sparkViews" class="kpi-spark-slot" aria-hidden="true"></div>
       </article>
 
-      <article class="kpi-card accent-gold">
+      <article class="kpi-card">
         <div class="kpi-label">
-          <span>Likes &amp; GitHub Stars</span>
+          <span class="kpi-label-main"><span class="kpi-label-dot"></span><span>Likes &amp; GitHub Stars</span></span>
           <span id="kpiLikesDelta" class="delta-flat">0</span>
         </div>
         <div class="kpi-value-row">
           <div id="kpiLikes" class="kpi-value">0</div>
         </div>
         <div id="kpiLikesSub" class="kpi-sub">Social likes + repository stars</div>
+        <div id="sparkLikes" class="kpi-spark-slot" aria-hidden="true"></div>
       </article>
 
-      <article class="kpi-card accent-green">
+      <article class="kpi-card">
         <div class="kpi-label">
-          <span>GitHub Asset Hits</span>
+          <span class="kpi-label-main"><span class="kpi-label-dot"></span><span>GitHub Asset Hits</span></span>
           <span id="kpiInstallsDelta" class="delta-flat">0</span>
         </div>
         <div class="kpi-value-row">
           <div id="kpiInstalls" class="kpi-value">0</div>
         </div>
         <div id="kpiInstallsSub" class="kpi-sub">Release assets (incl. automated winget VMs/bots)</div>
+        <div id="sparkInstalls" class="kpi-spark-slot" aria-hidden="true"></div>
       </article>
 
-      <article class="kpi-card accent-white">
+      <article class="kpi-card">
         <div class="kpi-label">
-          <span>Followers &amp; Inbox</span>
-          <span id="kpiCommentsBadge" class="pill">0 New</span>
+          <span class="kpi-label-main"><span class="kpi-label-dot"></span><span>Followers &amp; Inbox</span></span>
+          <span id="kpiCommentsBadge" class="pill">[0 NEW]</span>
         </div>
         <div class="kpi-value-row">
           <div id="kpiFollowers" class="kpi-value">0</div>
         </div>
         <div id="kpiFollowersSub" class="kpi-sub">Total followers and outside comments</div>
+        <div id="sparkFollowers" class="kpi-spark-slot" aria-hidden="true"></div>
       </article>
     </section>
 
     <section id="showdownPanel" class="panel">
       <div class="panel-head">
         <div class="panel-title-wrap">
-          <h2 class="panel-title">Cross-Platform Video Showdown</h2>
-          <div class="panel-desc">Same video matched side-by-side across YouTube, Instagram Reels, Facebook Reels, TikTok, and X</div>
+          <h2 class="panel-title"><span class="panel-index">[2]</span> Cross-Platform Video Showdown</h2>
+          <div class="panel-desc">Same video matched side-by-side across YouTube, Instagram Reels, Facebook Reels, TikTok, and X (click any metric header to sort)</div>
         </div>
-        <div id="showdownMeta" class="panel-meta"></div>
+        <div class="panel-meta">
+          <div id="showdownMeta" class="panel-meta"></div>
+          <button type="button" class="micro-btn" data-copy-json="showdown">[Copy JSON]</button>
+        </div>
       </div>
       <div id="showdownBody"></div>
     </section>
@@ -101,10 +115,14 @@
     <section id="releasesPanel" class="panel">
       <div class="panel-head">
         <div class="panel-title-wrap">
-          <h2 class="panel-title">GitHub Releases &amp; Package Registries</h2>
+          <h2 class="panel-title"><span class="panel-index">[3]</span> GitHub Releases &amp; Package Registries</h2>
           <div class="panel-desc">GitHub asset hits (incl. automated winget VMs &amp; AV scanners), 14-day unique repo traffic, tracked PRs, plus npm, PyPI, and Docker Hub</div>
         </div>
-        <div id="releasesMeta" class="panel-meta"></div>
+        <div class="panel-meta">
+          <div id="releasesMeta" class="panel-meta"></div>
+          <button type="button" class="micro-btn" data-copy-curl="/api/snapshot">[Copy curl]</button>
+          <button type="button" class="micro-btn" data-copy-json="releases">[Copy JSON]</button>
+        </div>
       </div>
       <div id="releasesBody"></div>
     </section>
@@ -112,11 +130,13 @@
     <section id="growthPanel" class="panel">
       <div class="panel-head">
         <div class="panel-title-wrap">
-          <h2 class="panel-title">Growth &amp; Distribution Monitor</h2>
+          <h2 class="panel-title"><span class="panel-index">[4]</span> Growth &amp; Distribution Monitor</h2>
           <div class="panel-desc">Package manager PRs, directory submissions, creator outreach with Gmail reply detection, website funnel, and store/signing wait-walls</div>
         </div>
         <div class="panel-meta">
           <div id="growthMeta" class="panel-meta"></div>
+          <button type="button" class="micro-btn" data-copy-curl="/api/growth-tracker">[Copy curl]</button>
+          <button type="button" class="micro-btn" data-copy-json="growth">[Copy JSON]</button>
           <button id="btnGrowthAdd" type="button" class="btn btn-sm">+ Add Item</button>
           <button id="btnGrowthRefresh" type="button" class="btn btn-sm btn-primary">Refresh Growth</button>
         </div>
@@ -202,14 +222,18 @@
       <div id="funnelBody"></div>
     </section>
 
-    <section class="lower-grid">
+    <section id="inboxPanel" class="lower-grid">
       <article class="panel">
         <div class="panel-head">
           <div class="panel-title-wrap">
-            <h2 id="inboxPanelTitle" class="panel-title">Unified Comment Inbox</h2>
+            <h2 id="inboxPanelTitle" class="panel-title"><span class="panel-index">[5]</span> Unified Comment Inbox</h2>
             <div id="inboxPanelDesc" class="panel-desc">Outside comments across connected official APIs with 1-click replies</div>
           </div>
-          <div id="inboxMeta" class="panel-meta"></div>
+          <div class="panel-meta">
+            <div id="inboxMeta" class="panel-meta"></div>
+            <button type="button" class="micro-btn" data-copy-curl="/api/inbox">[Copy curl]</button>
+            <button type="button" class="micro-btn" data-copy-json="inbox">[Copy JSON]</button>
+          </div>
         </div>
         <div class="inbox-tabs" role="tablist" aria-label="Inbox and Draft Queue Mode">
           <button id="btnTabComments" type="button" class="seg-btn active" role="tab" aria-selected="true">Comment Inbox</button>
@@ -348,11 +372,79 @@
       </article>
     </section>
 
+    <section id="telemetryRail" class="telemetry-rail" aria-label="Runtime Telemetry Instrument Rail">
+      <div class="telemetry-rail-group">
+        <span id="railHost" class="rail-strong">127.0.0.1:8791</span>
+        <span class="rail-sep">|</span>
+        <span id="railLatency" class="rail-accent">0ms</span>
+        <span class="rail-sep">|</span>
+        <span id="railCache">CACHE:INIT</span>
+        <span class="rail-sep">|</span>
+        <span id="railHeap">0.0 MB</span>
+        <span class="rail-sep">|</span>
+        <span id="railDeps">0 DEPS</span>
+        <span class="rail-sep">|</span>
+        <span id="railVault">DPAPI:LOCKED</span>
+        <span class="rail-sep">|</span>
+        <span id="railOtp">OTP_SCRUB:ACTIVE</span>
+      </div>
+      <div class="telemetry-rail-group">
+        <span id="railNode">NODE</span>
+        <span class="rail-sep">|</span>
+        <span>AGPL-3.0</span>
+      </div>
+    </section>
+
     <footer class="app-footer">
-      <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero telemetry | AGPL-3.0</div>
-      <div class="kbd-hint">Keys: [R] Refresh | [F] Flex Card | [G] Growth | [Q] Drafts | [S] Settings | [D] Demo</div>
+      <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero telemetry</div>
+      <div class="kbd-hint">Keys: [Ctrl+K /] Palette | [R] Refresh | [1-5] Jump | [D] Dense | [C] curl | [E] JSON | [?] Help</div>
       <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a> | <a id="footerStarGithub" href="https://github.com/BooByteStudio/Pulse" target="_blank" rel="noopener noreferrer">Star on GitHub</a></div>
     </footer>
+  </div>
+
+  <!-- Keyboard-First Command Palette Modal (Ctrl+K or /) -->
+  <div id="cmdPaletteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cmdPaletteTitle">
+    <div class="modal-card modal-palette">
+      <div class="modal-head">
+        <div>
+          <h2 id="cmdPaletteTitle" class="modal-title">Command Palette</h2>
+          <div class="modal-sub mono">Type to filter actions, arrow keys to select, Enter to execute</div>
+        </div>
+        <button id="btnClosePalette" type="button" class="btn btn-sm">Esc</button>
+      </div>
+      <input id="cmdPaletteInput" class="palette-input" type="text" autocomplete="off" spellcheck="false" placeholder="Jump to section, refresh, toggle dense, copy curl/JSON...">
+      <div id="cmdPaletteList" class="palette-list" role="listbox" aria-label="Commands"></div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Cheat-Sheet Modal ([?]) -->
+  <div id="shortcutsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="shortcutsTitle" class="modal-title">Keyboard Shortcuts</h2>
+          <div class="modal-sub mono">Single-key hotkeys pause automatically inside text inputs and forms</div>
+        </div>
+        <button id="btnCloseShortcuts" type="button" class="btn btn-sm">Esc</button>
+      </div>
+      <div class="shortcut-grid">
+        <div class="shortcut-row"><span>Open Command Palette</span><span><kbd>Ctrl+K</kbd> / <kbd>/</kbd></span></div>
+        <div class="shortcut-row"><span>Refresh Live Snapshot</span><kbd>R</kbd></div>
+        <div class="shortcut-row"><span>Jump to Top KPIs / Overview</span><kbd>1</kbd></div>
+        <div class="shortcut-row"><span>Jump to Video Showdown</span><kbd>2</kbd></div>
+        <div class="shortcut-row"><span>Jump to Releases &amp; Traffic</span><kbd>3</kbd></div>
+        <div class="shortcut-row"><span>Jump to Growth Monitor</span><span><kbd>4</kbd> / <kbd>G</kbd></span></div>
+        <div class="shortcut-row"><span>Jump to Unified Inbox</span><kbd>5</kbd></div>
+        <div class="shortcut-row"><span>Toggle [DENSE] Compact Mode</span><kbd>D</kbd></div>
+        <div class="shortcut-row"><span>Copy Agent Snapshot curl</span><kbd>C</kbd></div>
+        <div class="shortcut-row"><span>Copy Snapshot JSON</span><kbd>E</kbd></div>
+        <div class="shortcut-row"><span>Open Flex Card PNG Studio</span><kbd>F</kbd></div>
+        <div class="shortcut-row"><span>Open Draft Queue Tab</span><kbd>Q</kbd></div>
+        <div class="shortcut-row"><span>Open Settings &amp; Vault</span><kbd>S</kbd></div>
+        <div class="shortcut-row"><span>Toggle Shortcuts Cheat-Sheet</span><kbd>?</kbd></div>
+        <div class="shortcut-row"><span>Close Any Modal / Overlay</span><kbd>Esc</kbd></div>
+      </div>
+    </div>
   </div>
 
   <!-- 10-Second Zero-Login Onboarding Modal -->
@@ -434,9 +526,9 @@
           <div class="field">
             <label>OLED Accent Palette</label>
             <div class="seg-group seg-group-3">
-              <button id="btnAccentCyan" type="button" class="seg-btn active">Cyan</button>
-              <button id="btnAccentGreen" type="button" class="seg-btn">Emerald</button>
-              <button id="btnAccentGold" type="button" class="seg-btn">Gold</button>
+              <button id="btnAccentOrange" type="button" class="seg-btn active">Signal Orange</button>
+              <button id="btnAccentMono" type="button" class="seg-btn">Monochrome</button>
+              <button id="btnAccentCyan" type="button" class="seg-btn">Cyan</button>
             </div>
           </div>
 

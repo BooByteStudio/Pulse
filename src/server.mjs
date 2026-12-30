@@ -26,6 +26,7 @@ import {
 import { createOAuthSessionManager, renderCallbackHtml } from './oauth-broker.mjs';
 import {
   PULSE_VERSION,
+  buildRuntimeTelemetry,
   collectSnapshot,
   createSnapshotCacheController,
   replyToOfficialComment,
@@ -115,6 +116,26 @@ export function createPulseServer({
   let activePort = port;
   const draftStore = createDraftStore(store.draftsPath);
   const growthStore = createGrowthTrackerStore(store.growthTrackerPath, store.growthCachePath);
+  const isDpapiLocked = () => {
+    if (process.platform !== 'win32') return false;
+    try {
+      if (store?.keyPath && fs.existsSync(store.keyPath)) {
+        return fs.readFileSync(store.keyPath, 'utf8').trimStart().startsWith('dpapi:');
+      }
+    } catch { /* non-fatal */ }
+    return true;
+  };
+  const withRuntime = (snap, elapsedMs) => {
+    if (!snap || typeof snap !== 'object') return snap;
+    return {
+      ...snap,
+      runtime: buildRuntimeTelemetry({
+        port: activePort,
+        fetchMs: Math.max(1, Math.round(elapsedMs)),
+        dpapiLocked: isDpapiLocked(),
+      }),
+    };
+  };
   const oauth = createOAuthSessionManager({
     store,
     getCallbackUrl: () => `http://127.0.0.1:${activePort}/oauth/callback`,
@@ -246,21 +267,24 @@ export function createPulseServer({
         const body = await readJsonBody(req);
         if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
         if (!body || typeof body !== 'object') return sendJson(res, { ok: false, error: 'Invalid JSON body.' }, 400);
+        const t0 = Date.now();
         cache.setDemoMode(Boolean(body.enabled));
-        const snap = await cache.getSnapshot({ force: false });
+        const snap = withRuntime(await cache.getSnapshot({ force: false }), Date.now() - t0);
         return sendJson(res, { ok: true, demoMode: cache.isDemoMode(), snapshot: snap });
       }
 
       if (method === 'GET' && url.pathname === '/api/snapshot') {
+        const t0 = Date.now();
         const force = url.searchParams.get('refresh') === '1';
-        const snap = await cache.getSnapshot({ force });
+        const snap = withRuntime(await cache.getSnapshot({ force }), Date.now() - t0);
         return sendJson(res, snap);
       }
 
       if (method === 'POST' && url.pathname === '/api/refresh') {
         const body = await readJsonBody(req);
         if (body?.__tooLarge) return sendJson(res, { ok: false, error: 'Request body too large.' }, 413);
-        const snap = await cache.getSnapshot({ force: true });
+        const t0 = Date.now();
+        const snap = withRuntime(await cache.getSnapshot({ force: true }), Date.now() - t0);
         return sendJson(res, {
           ok: Boolean(snap?.ok),
           refreshedAt: snap?.checkedAt || new Date().toISOString(),

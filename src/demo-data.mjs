@@ -173,6 +173,16 @@ export function buildDemoSnapshot(version = '1.0.0') {
     },
     assetHitsNote: 'Public GitHub Release asset counts include automated winget validation VMs, AV scanners, and mirror bots (not verified human installs).',
     historyDeltas: { delta24hRaw: 412, delta24hInstaller: 378, delta7dRaw: 2940, delta7dInstaller: 2610 },
+    history: [
+      { date: '2026-12-22', raw: 11880, installer: 10330, human: 9120 },
+      { date: '2026-12-23', raw: 12210, installer: 10610, human: 9380 },
+      { date: '2026-12-24', raw: 12640, installer: 11020, human: 9740 },
+      { date: '2026-12-25', raw: 13010, installer: 11340, human: 10020 },
+      { date: '2026-12-26', raw: 13490, installer: 11780, human: 10410 },
+      { date: '2026-12-27', raw: 14040, installer: 12260, human: 10850 },
+      { date: '2026-12-28', raw: 14408, installer: 12562, human: 11117 },
+      { date: '2026-12-29', raw: 14820, installer: 12940, human: 11480 },
+    ],
     repos: [
       {
         ok: true,
@@ -318,6 +328,16 @@ export function buildDemoSnapshot(version = '1.0.0') {
     hasBaseline: true,
     baselineSavedAt: hAgo(12),
     hasNewActivity: true,
+    runtime: {
+      host: '127.0.0.1',
+      port: 8791,
+      heapMb: 24.1,
+      uptimeSec: 120,
+      nodeVersion: process.version || 'v24.0.0',
+      fetchMs: 1,
+      zeroDeps: true,
+      dpapiLocked: process.platform === 'win32',
+    },
     totals: {
       views: 114070,
       likes: 6725,

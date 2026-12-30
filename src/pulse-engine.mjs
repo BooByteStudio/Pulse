@@ -17,6 +17,26 @@ export const PULSE_VERSION = '1.0.0';
 export const DEFAULT_SOURCE_TIMEOUT_MS = 4500;
 export const DEFAULT_SNAPSHOT_FRESH_TTL_MS = 15000;
 
+export function buildRuntimeTelemetry({
+  port = 8791,
+  fetchMs = 0,
+  dpapiLocked = process.platform === 'win32',
+} = {}) {
+  const mem = process.memoryUsage();
+  const rssBytes = Number(mem?.rss || mem?.heapUsed || 0);
+  const heapMb = Math.round((rssBytes / (1024 * 1024)) * 10) / 10;
+  return {
+    host: '127.0.0.1',
+    port: Number(port) || 8791,
+    heapMb,
+    uptimeSec: Math.max(0, Math.floor(process.uptime())),
+    nodeVersion: process.version,
+    fetchMs: Math.max(0, Math.round(Number(fetchMs) || 0)),
+    zeroDeps: true,
+    dpapiLocked: Boolean(dpapiLocked),
+  };
+}
+
 export function loadState(statePath) {
   try {
     if (!statePath || !fs.existsSync(statePath)) return null;
@@ -118,9 +138,14 @@ export async function collectSnapshot({
   demoMode = false,
 } = {}) {
   if (demoMode) {
-    return buildDemoSnapshot(PULSE_VERSION);
+    const demo = buildDemoSnapshot(PULSE_VERSION);
+    return {
+      ...demo,
+      runtime: buildRuntimeTelemetry({ fetchMs: 1 }),
+    };
   }
 
+  const collectStartedMs = Date.now();
   const config = configOverride || store?.loadConfig();
   const secrets = secretsOverride || store?.readSecrets() || {};
   const prevState = prevStateOverride !== undefined ? prevStateOverride : loadState(store?.statePath);
@@ -400,6 +425,18 @@ export async function collectSnapshot({
     items: supportItems,
   };
 
+  const githubHistory = Array.isArray(prevState?.github?.history)
+    ? prevState.github.history.slice(-14).map((h) => ({
+        date: String(h.date || ''),
+        raw: safeNum(h.raw),
+        installer: safeNum(h.installer),
+        human: safeNum(h.human),
+      }))
+    : [];
+  if (github && typeof github === 'object' && !Array.isArray(github.history)) {
+    github.history = githubHistory;
+  }
+
   return {
     ok: true,
     demoMode: false,
@@ -411,6 +448,7 @@ export async function collectSnapshot({
     hasBaseline: Boolean(prevState),
     baselineSavedAt: prevState?.savedAt || null,
     hasNewActivity,
+    runtime: buildRuntimeTelemetry({ fetchMs: Math.max(1, Date.now() - collectStartedMs) }),
     totals,
     deltas,
     platforms,

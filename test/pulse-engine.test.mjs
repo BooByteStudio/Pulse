@@ -2221,6 +2221,85 @@ test('Honest GitHub Asset Hits labels and subtle Star on GitHub CTA (UI header/f
   }
 });
 
+test('GET /api/snapshot exposes lightweight zero-PII runtime telemetry for the instrument rail', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: true,
+  });
+  const info = await app.listen();
+  try {
+    const res = await rawHttp({
+      port: info.port,
+      reqPath: '/api/snapshot',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    const rt = res.json.runtime;
+    assert.ok(rt && typeof rt === 'object', 'snapshot must include runtime telemetry object');
+    assert.equal(rt.host, '127.0.0.1');
+    assert.equal(rt.port, info.port);
+    assert.equal(rt.zeroDeps, true);
+    assert.equal(typeof rt.heapMb, 'number');
+    assert.ok(rt.heapMb > 0, 'heapMb should be positive');
+    assert.equal(typeof rt.uptimeSec, 'number');
+    assert.ok(rt.uptimeSec >= 0);
+    assert.equal(rt.nodeVersion, process.version);
+    assert.equal(typeof rt.fetchMs, 'number');
+    assert.ok(rt.fetchMs >= 1);
+    assert.equal(typeof rt.dpapiLocked, 'boolean');
+    const rtJson = JSON.stringify(rt);
+    assert.equal(/@|Users|token|secret|key/i.test(rtJson), false, 'runtime telemetry must never leak secrets or PII');
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Precision Instrument UI (Signal Orange #FF4F17 on #000000 OLED), 7 craft touches, OS system fonts, and strict CSP', () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+
+  // 1. Signal Orange on Pure #000000 OLED, zero dark-navy LLM bento surfaces, zero 4-color top stripes
+  assert.equal(css.includes('#000000'), true);
+  assert.equal(css.includes('#FF4F17'), true);
+  assert.equal(css.includes('#FF6B3D'), true);
+  assert.equal(css.includes('font-variant-numeric: tabular-nums'), true);
+  assert.equal(css.includes('html[data-density="dense"]'), true);
+  assert.equal(css.includes('box-shadow: inset 2px 0 0 var(--accent)'), true);
+  assert.equal(/#080C14|#070A10|#0C111A|#0c1220|accent-cyan|accent-green|accent-gold/i.test(css), false, 'styles.css must not retain legacy dark-navy or rainbow stripe classes');
+  assert.equal(/#080C14|#070B12|#0D1420|#0F1623/i.test(js), false, 'Canvas Flex Card must use pure #000000/#050505 OLED, never dark navy');
+
+  // 2. Strict OS system font stacks ONLY (zero third-party font binaries, zero external font CDNs)
+  assert.equal(css.includes("system-ui, -apple-system, 'Segoe UI', sans-serif"), true);
+  assert.equal(css.includes("ui-monospace, 'Cascadia Mono', Consolas, monospace"), true);
+  assert.equal(/@font-face|fonts\.googleapis|fonts\.gstatic|JetBrains Mono|\bInter\b|\.woff2?|\.ttf/i.test(css), false, 'styles.css must use OS system font stacks only');
+  assert.equal(/fonts\.googleapis|fonts\.gstatic/i.test(html), false, 'index.html must not load external font CDNs');
+  assert.equal(js.includes('system-ui, -apple-system, "Segoe UI", sans-serif'), true);
+  assert.equal(js.includes('ui-monospace, "Cascadia Mono", Consolas, monospace'), true);
+
+  // 3. All 7 custom-coder craft touches present with strict CSP & zero innerHTML
+  assert.equal(html.includes('id="cmdPaletteModal"'), true);
+  assert.equal(html.includes('id="shortcutsModal"'), true);
+  assert.equal(html.includes('id="btnDenseToggle"'), true);
+  assert.equal(html.includes('id="telemetryRail"'), true);
+  assert.equal(html.includes('data-copy-curl="/api/snapshot"'), true);
+  assert.equal(html.includes('data-copy-json="snapshot"'), true);
+  assert.equal(html.includes('id="sparkViews"'), true);
+  assert.equal(js.includes('shape-rendering'), true);
+  assert.equal(js.includes('crispEdges'), true);
+  assert.equal(js.includes('SYNCED ${elapsedMs}ms'), true);
+  assert.equal(js.includes('openCommandPalette'), true);
+  assert.equal(js.includes('applyDenseMode'), true);
+  assert.equal(js.includes('renderTelemetryRail'), true);
+  assert.equal(/innerHTML/i.test(js), false, 'ui/app.js must never use innerHTML');
+  assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(html), false, 'ui/index.html must stay 100% strict CSP compliant');
+});
+
 test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, zero buzzword copy', () => {
   const skipDirs = new Set(['node_modules', '.git', 'release', 'docs']);
   const checkExts = new Set(['.mjs', '.js', '.html', '.css', '.svg', '.md', '.json', '.ps1', '.txt', '.yml']);
