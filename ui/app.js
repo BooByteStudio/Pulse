@@ -27,16 +27,113 @@ const VAULT_SPEC = [
   { key: 'X_OAUTH2_ACCESS_TOKEN', label: 'X API v2 OAuth2 Access Token (fallback)' },
 ];
 
-const ACCENT_THEMES = {
-  orange: { primary: '#FF4F17', text: '#FF6B3D', soft: 'rgba(255, 79, 23, 0.14)', border: 'rgba(255, 79, 23, 0.52)', secondary: '#E4E4E7' },
-  mono: { primary: '#FFFFFF', text: '#E4E4E7', soft: 'rgba(255, 255, 255, 0.08)', border: '#3F3F46', secondary: '#A1A1AA' },
-  cyan: { primary: '#00E5FF', text: '#38ECFF', soft: 'rgba(0, 229, 255, 0.12)', border: 'rgba(0, 229, 255, 0.45)', secondary: '#E4E4E7' },
-  green: { primary: '#FF4F17', text: '#FF6B3D', soft: 'rgba(255, 79, 23, 0.14)', border: 'rgba(255, 79, 23, 0.52)', secondary: '#E4E4E7' },
-  gold: { primary: '#FF4F17', text: '#FF6B3D', soft: 'rgba(255, 79, 23, 0.14)', border: 'rgba(255, 79, 23, 0.52)', secondary: '#E4E4E7' },
-};
-
+const THEME_ORDER = ['signal-oled', 'daylight-paper', 'lab-ice', 'swiss-mono'];
+const THEME_STORAGE_KEY = 'boobyte_pulse_theme';
 const DENSITY_STORAGE_KEY = 'boobyte_pulse_density';
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const PRECISION_THEMES = {
+  'signal-oled': {
+    id: 'signal-oled',
+    label: 'SIGNAL OLED',
+    bg: '#000000',
+    surface: '#050505',
+    border: '#1F1F1F',
+    borderStrong: '#262626',
+    barTrack: '#141414',
+    barMuted: '#52525B',
+    dotMuted: '#52525B',
+    ink: '#FFFFFF',
+    inkSecondary: '#E4E4E7',
+    inkMuted: '#A1A1AA',
+    inkDim: '#71717A',
+    primary: '#FF4F17',
+    text: '#FF6B3D',
+    soft: 'rgba(255, 79, 23, 0.14)',
+    accentBorder: 'rgba(255, 79, 23, 0.52)',
+    sparkBase: '#1A1A1A',
+    sparkPrimary: '#FF4F17',
+    sparkMarker: '#FF6B3D',
+    sparkMuted: '#71717A',
+    sparkMutedMarker: '#E4E4E7',
+  },
+  'daylight-paper': {
+    id: 'daylight-paper',
+    label: 'DAYLIGHT PAPER',
+    bg: '#F8F8F7',
+    surface: '#FFFFFF',
+    border: '#E4E4E7',
+    borderStrong: '#D4D4D8',
+    barTrack: '#EAEAE6',
+    barMuted: '#A1A1AA',
+    dotMuted: '#A1A1AA',
+    ink: '#09090B',
+    inkSecondary: '#18181B',
+    inkMuted: '#52525B',
+    inkDim: '#71717A',
+    primary: '#D93805',
+    text: '#C23508',
+    soft: 'rgba(217, 56, 5, 0.09)',
+    accentBorder: 'rgba(217, 56, 5, 0.42)',
+    sparkBase: '#E4E4E7',
+    sparkPrimary: '#D93805',
+    sparkMarker: '#C23508',
+    sparkMuted: '#71717A',
+    sparkMutedMarker: '#09090B',
+  },
+  'lab-ice': {
+    id: 'lab-ice',
+    label: 'LAB ICE',
+    bg: '#000000',
+    surface: '#050505',
+    border: '#1F1F1F',
+    borderStrong: '#262626',
+    barTrack: '#141414',
+    barMuted: '#52525B',
+    dotMuted: '#52525B',
+    ink: '#FFFFFF',
+    inkSecondary: '#E4E4E7',
+    inkMuted: '#A1A1AA',
+    inkDim: '#71717A',
+    primary: '#38BDF8',
+    text: '#7DD3FC',
+    soft: 'rgba(56, 189, 248, 0.14)',
+    accentBorder: 'rgba(56, 189, 248, 0.48)',
+    sparkBase: '#1A1A1A',
+    sparkPrimary: '#38BDF8',
+    sparkMarker: '#7DD3FC',
+    sparkMuted: '#71717A',
+    sparkMutedMarker: '#E4E4E7',
+  },
+  'swiss-mono': {
+    id: 'swiss-mono',
+    label: 'SWISS MONO',
+    bg: '#FFFFFF',
+    surface: '#F4F4F5',
+    border: '#E4E4E7',
+    borderStrong: '#D4D4D8',
+    barTrack: '#E4E4E7',
+    barMuted: '#71717A',
+    dotMuted: '#A1A1AA',
+    ink: '#09090B',
+    inkSecondary: '#18181B',
+    inkMuted: '#52525B',
+    inkDim: '#71717A',
+    primary: '#18181B',
+    text: '#09090B',
+    soft: 'rgba(24, 24, 27, 0.08)',
+    accentBorder: 'rgba(24, 24, 27, 0.42)',
+    sparkBase: '#E4E4E7',
+    sparkPrimary: '#09090B',
+    sparkMarker: '#18181B',
+    sparkMuted: '#71717A',
+    sparkMutedMarker: '#09090B',
+  },
+};
+
+function resolvePrecisionTheme(id) {
+  return PRECISION_THEMES[id] || PRECISION_THEMES['signal-oled'];
+}
 
 const DRAFT_STATUS_ORDER = ['idea', 'scripted', 'filmed', 'rendered', 'scheduled', 'published'];
 const DRAFT_PLATFORM_LABELS = {
@@ -65,6 +162,7 @@ const state = {
   growth: null,
   growthTab: 'overview',
   hideOwner: true,
+  theme: 'signal-oled',
   denseMode: false,
   showdownSort: { key: 'totalViews', dir: 'desc' },
   paletteSelectedIdx: 0,
@@ -74,7 +172,7 @@ const state = {
     preset: 'overview',
     snippetMode: 'social',
     format: 'landscape',
-    accent: 'orange',
+    accent: 'signal-oled',
     headline: 'Launch & Growth Snapshot',
     subtitle: '',
     showViews: true,
@@ -249,7 +347,7 @@ function renderHeaderAndBanner(snap) {
  * Zero-Library Crisp SVG Sparklines, Density, Copy Micro-Actions & Telemetry Rail
  * ============================================================ */
 
-function createSparklineSvg(rawValues, { stroke = '#71717A', markerFill = '#E4E4E7' } = {}) {
+function createSparklineSvg(rawValues, { stroke = '#71717A', markerFill = '#E4E4E7', baseStroke = '#1A1A1A' } = {}) {
   const values = (Array.isArray(rawValues) ? rawValues : [])
     .map((v) => Number(v))
     .filter((v) => Number.isFinite(v) && v >= 0);
@@ -274,7 +372,7 @@ function createSparklineSvg(rawValues, { stroke = '#71717A', markerFill = '#E4E4
   baseLine.setAttribute('y1', String(H - 1));
   baseLine.setAttribute('x2', String(W));
   baseLine.setAttribute('y2', String(H - 1));
-  baseLine.setAttribute('stroke', '#1A1A1A');
+  baseLine.setAttribute('stroke', baseStroke);
   baseLine.setAttribute('stroke-width', '1');
   svg.appendChild(baseLine);
 
@@ -338,10 +436,47 @@ function renderKpiSparklines(snap) {
     slot.appendChild(createSparklineSvg(vals, opts));
   };
 
-  mount('sparkViews', viewsSeries, { stroke: '#FF4F17', markerFill: '#FF6B3D' });
-  mount('sparkLikes', likesSeries, { stroke: '#71717A', markerFill: '#E4E4E7' });
-  mount('sparkInstalls', installsSeries, { stroke: '#71717A', markerFill: '#E4E4E7' });
-  mount('sparkFollowers', followerSeries, { stroke: '#71717A', markerFill: '#E4E4E7' });
+  const theme = resolvePrecisionTheme(state.theme);
+  mount('sparkViews', viewsSeries, { stroke: theme.sparkPrimary, markerFill: theme.sparkMarker, baseStroke: theme.sparkBase });
+  mount('sparkLikes', likesSeries, { stroke: theme.sparkMuted, markerFill: theme.sparkMutedMarker, baseStroke: theme.sparkBase });
+  mount('sparkInstalls', installsSeries, { stroke: theme.sparkMuted, markerFill: theme.sparkMutedMarker, baseStroke: theme.sparkBase });
+  mount('sparkFollowers', followerSeries, { stroke: theme.sparkMuted, markerFill: theme.sparkMutedMarker, baseStroke: theme.sparkBase });
+}
+
+function applyTheme(themeId, persist = true, notify = false) {
+  const theme = resolvePrecisionTheme(themeId);
+  state.theme = theme.id;
+  state.flex.accent = theme.id;
+  document.documentElement.dataset.theme = theme.id;
+
+  const btn = $('btnThemeToggle');
+  if (btn) {
+    btn.textContent = `[THEME: ${theme.label}]`;
+    btn.setAttribute('aria-label', `Theme: ${theme.label}. Press T or click to cycle.`);
+  }
+
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme.id);
+    } catch { /* ignore */ }
+  }
+
+  if (state.snapshot) {
+    renderKpiSparklines(state.snapshot);
+    if (!$('flexModal')?.classList.contains('hidden')) {
+      syncFlexControlInputs();
+      renderFlexCanvas();
+    }
+  }
+  if (notify) {
+    showToast(`Theme switched to ${theme.label}.`);
+  }
+}
+
+function cycleTheme() {
+  const idx = THEME_ORDER.indexOf(state.theme);
+  const nextId = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+  applyTheme(nextId, true, true);
 }
 
 function renderTelemetryRail(snap) {
@@ -426,6 +561,11 @@ function jumpToSection(id) {
 function getPaletteCommands() {
   return [
     { id: 'refresh', label: 'Refresh Live Snapshot', hint: 'R', run: () => loadSnapshot(true) },
+    { id: 'theme-cycle', label: `Cycle Precision Theme (Current: ${resolvePrecisionTheme(state.theme).label})`, hint: 'T', run: () => cycleTheme() },
+    { id: 'theme-signal', label: 'Theme: Signal OLED (Dark + Signal Orange)', hint: 'OLED', run: () => applyTheme('signal-oled', true, true) },
+    { id: 'theme-daylight', label: 'Theme: Daylight Paper (Light + Signal Orange)', hint: 'LIGHT', run: () => applyTheme('daylight-paper', true, true) },
+    { id: 'theme-lab-ice', label: 'Theme: Lab Ice (Dark + Instrument Ice)', hint: 'ICE', run: () => applyTheme('lab-ice', true, true) },
+    { id: 'theme-swiss', label: 'Theme: Swiss Mono (Light + Pure Monochrome)', hint: 'MONO', run: () => applyTheme('swiss-mono', true, true) },
     { id: 'dense', label: state.denseMode ? 'Disable [DENSE] Compact Mode' : 'Enable [DENSE] Compact Mode', hint: 'D', run: () => applyDenseMode(!state.denseMode) },
     { id: 'demo', label: state.demoMode ? 'Exit Demo Mode (Live Data)' : 'Switch to Demo Mode', hint: 'DEMO', run: () => setDemoMode(!state.demoMode) },
     { id: 'jump-1', label: 'Jump: [1] Top KPIs & Overview', hint: '1', run: () => jumpToSection('kpiSection') },
@@ -1885,26 +2025,26 @@ function renderFlexCanvas() {
   }
 
   const ctx = canvas.getContext('2d');
-  const theme = ACCENT_THEMES[state.flex.accent] || ACCENT_THEMES.orange;
+  const theme = resolvePrecisionTheme(state.flex.accent || state.theme);
   const pad = isSquare ? 52 : 44;
 
-  // Pure #000000 OLED canvas (Zero dark navy, zero bubbly rounded cards)
-  ctx.fillStyle = '#000000';
+  // Theme-matched Precision Instrument canvas (Dark OLED or Light Daylight Paper / Swiss Mono)
+  ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, W, H);
 
   // Razor-sharp 1px architectural hairline outer frame
-  ctx.strokeStyle = '#262626';
+  ctx.strokeStyle = theme.borderStrong;
   ctx.lineWidth = 1;
   ctx.strokeRect(20.5, 20.5, W - 41, H - 41);
 
-  // Surgical 2px Signal Orange top-left hardware index mark
+  // Surgical 3px top-left hardware index mark
   ctx.fillStyle = theme.primary;
   ctx.fillRect(20, 20, 96, 3);
 
   // Header pulse mark + title
   const pulseX = pad;
   const pulseY = isSquare ? pad + 6 : pad + 2;
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.strokeStyle = theme.ink;
   ctx.lineWidth = 3;
   ctx.lineCap = 'square';
   ctx.lineJoin = 'miter';
@@ -1931,12 +2071,12 @@ function renderFlexCanvas() {
   const stamp = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
   ctx.font = `600 15px ${CANVAS_MONO}`;
   const stampW = ctx.measureText(stamp).width + 24;
-  ctx.fillStyle = '#050505';
-  ctx.strokeStyle = '#262626';
+  ctx.fillStyle = theme.surface;
+  ctx.strokeStyle = theme.borderStrong;
   ctx.lineWidth = 1;
   ctx.fillRect(W - pad - stampW, pulseY + 2, stampW, 30);
   ctx.strokeRect(W - pad - stampW + 0.5, pulseY + 2.5, stampW - 1, 29);
-  ctx.fillStyle = '#A1A1AA';
+  ctx.fillStyle = theme.inkMuted;
   ctx.fillText(stamp, W - pad - stampW + 12, pulseY + 22);
 
   // Optional Milestone Preset structured bracket badge beside date stamp
@@ -1946,7 +2086,7 @@ function renderFlexCanvas() {
     const badgeW = ctx.measureText(bTxt).width + 22;
     const badgeX = W - pad - stampW - badgeW - 8;
     ctx.fillStyle = theme.soft;
-    ctx.strokeStyle = theme.border;
+    ctx.strokeStyle = theme.accentBorder;
     ctx.lineWidth = 1;
     ctx.fillRect(badgeX, pulseY + 2, badgeW, 30);
     ctx.strokeRect(badgeX + 0.5, pulseY + 2.5, badgeW - 1, 29);
@@ -1956,7 +2096,7 @@ function renderFlexCanvas() {
 
   // Headline
   const headlineY = isSquare ? pulseY + 78 : pulseY + 66;
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = theme.ink;
   ctx.font = isSquare ? `800 44px ${CANVAS_SANS}` : `800 38px ${CANVAS_SANS}`;
   ctx.fillText(fitText(ctx, state.flex.headline || 'Launch & Growth Snapshot', W - pad * 2), pad, headlineY);
 
@@ -2070,9 +2210,9 @@ function renderFlexCanvas() {
     ? (isSquare ? (rows === 1 ? 210 : 184) : (rows === 1 ? 186 : 134))
     : (isSquare ? (rows === 1 ? 300 : 265) : (rows === 1 ? 250 : 206));
 
-  ctx.fillStyle = '#050505';
+  ctx.fillStyle = theme.surface;
   ctx.fillRect(pad, gridTop, gridW, rows * tileH);
-  ctx.strokeStyle = '#1F1F1F';
+  ctx.strokeStyle = theme.border;
   ctx.lineWidth = 1;
   ctx.strokeRect(pad + 0.5, gridTop + 0.5, gridW - 1, rows * tileH - 1);
 
@@ -2086,25 +2226,25 @@ function renderFlexCanvas() {
       ctx.beginPath();
       ctx.moveTo(Math.round(tx) + 0.5, ty);
       ctx.lineTo(Math.round(tx) + 0.5, ty + tileH);
-      ctx.strokeStyle = '#1F1F1F';
+      ctx.strokeStyle = theme.border;
       ctx.stroke();
     }
     if (row > 0) {
       ctx.beginPath();
       ctx.moveTo(pad, Math.round(ty) + 0.5);
       ctx.lineTo(pad + gridW, Math.round(ty) + 0.5);
-      ctx.strokeStyle = '#1F1F1F';
+      ctx.strokeStyle = theme.border;
       ctx.stroke();
     }
 
-    ctx.fillStyle = tile.isPrimary ? theme.primary : '#52525B';
+    ctx.fillStyle = tile.isPrimary ? theme.primary : theme.dotMuted;
     ctx.fillRect(tx + 18, ty + (isSquare ? 28 : 24), 6, 6);
 
-    ctx.fillStyle = '#A1A1AA';
+    ctx.fillStyle = theme.inkMuted;
     ctx.font = `700 13px ${CANVAS_MONO}`;
     ctx.fillText(tile.label, tx + 32, ty + (isSquare ? 35 : 31));
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = theme.ink;
     const bigFontPx = hasBottomBanner ? (isSquare ? 50 : 42) : (isSquare ? 56 : 52);
     ctx.font = `700 ${bigFontPx}px ${CANVAS_MONO}`;
     const valY = hasBottomBanner
@@ -2112,7 +2252,7 @@ function renderFlexCanvas() {
       : Math.round(tileH * 0.56);
     ctx.fillText(fitText(ctx, tile.value, tileW - 36), tx + 18, ty + valY);
 
-    ctx.fillStyle = '#71717A';
+    ctx.fillStyle = theme.inkDim;
     ctx.font = `500 14.5px ${CANVAS_MONO}`;
     ctx.fillText(fitText(ctx, tile.sub, tileW - 36), tx + 18, ty + tileH - (isSquare ? 22 : 18));
   });
@@ -2124,8 +2264,8 @@ function renderFlexCanvas() {
 
   if (hasBottomBanner && topShowdown && availShowdownH >= 112) {
     const boxH = Math.min(isSquare ? 245 : 136, availShowdownH);
-    ctx.fillStyle = '#050505';
-    ctx.strokeStyle = '#262626';
+    ctx.fillStyle = theme.surface;
+    ctx.strokeStyle = theme.borderStrong;
     ctx.lineWidth = 1;
     ctx.fillRect(pad, afterGridY, gridW, boxH);
     ctx.strokeRect(pad + 0.5, afterGridY + 0.5, gridW - 1, boxH - 1);
@@ -2142,14 +2282,14 @@ function renderFlexCanvas() {
       ctx.font = `700 13.5px ${CANVAS_MONO}`;
       const pw = ctx.measureText(pillTxt).width + 20;
       ctx.fillStyle = theme.soft;
-      ctx.strokeStyle = theme.border;
+      ctx.strokeStyle = theme.accentBorder;
       ctx.fillRect(W - pad - pw - 14, afterGridY + 11, pw, 26);
       ctx.strokeRect(W - pad - pw - 13.5, afterGridY + 11.5, pw - 1, 25);
       ctx.fillStyle = theme.text || theme.primary;
       ctx.fillText(pillTxt, W - pad - pw - 4, afterGridY + 29);
     }
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = theme.ink;
     ctx.font = `700 21px ${CANVAS_SANS}`;
     ctx.fillText(fitText(ctx, topShowdown.title, gridW - 36), pad + 18, afterGridY + 60);
 
@@ -2160,19 +2300,19 @@ function renderFlexCanvas() {
       for (const item of plats.slice(0, 4)) {
         const pm = PLATFORM_META[item.platform] || { short: item.platform };
         const isWin = item.platform === topShowdown.winner;
-        ctx.fillStyle = isWin ? '#FFFFFF' : '#A1A1AA';
+        ctx.fillStyle = isWin ? theme.ink : theme.inkMuted;
         ctx.font = `700 16px ${CANVAS_MONO}`;
         ctx.fillText(pm.short.padEnd(4, ' '), pad + 18, rowY);
 
         const barX = pad + 82;
         const barMaxW = gridW - 230;
         const barW = Math.max(8, Math.round((item.views / maxViews) * barMaxW));
-        ctx.fillStyle = '#141414';
+        ctx.fillStyle = theme.barTrack;
         ctx.fillRect(barX, rowY - 12, barMaxW, 14);
-        ctx.fillStyle = isWin ? theme.primary : '#52525B';
+        ctx.fillStyle = isWin ? theme.primary : theme.barMuted;
         ctx.fillRect(barX, rowY - 12, barW, 14);
 
-        ctx.fillStyle = '#FFFFFF';
+        ctx.fillStyle = theme.ink;
         ctx.textAlign = 'right';
         ctx.fillText(`${fmtInt(item.views)} views`, W - pad - 18, rowY);
         ctx.textAlign = 'left';
@@ -2188,20 +2328,20 @@ function renderFlexCanvas() {
         ctx.font = `700 14.5px ${CANVAS_MONO}`;
         const cw = ctx.measureText(txt).width + 22;
         if (chipX + cw > W - pad - 16) break;
-        ctx.fillStyle = isWin ? theme.soft : '#000000';
-        ctx.strokeStyle = isWin ? theme.border : '#262626';
+        ctx.fillStyle = isWin ? theme.soft : theme.bg;
+        ctx.strokeStyle = isWin ? theme.accentBorder : theme.borderStrong;
         ctx.lineWidth = 1;
         ctx.fillRect(chipX, chipY, cw, 30);
         ctx.strokeRect(chipX + 0.5, chipY + 0.5, cw - 1, 29);
-        ctx.fillStyle = isWin ? (theme.text || theme.primary) : '#E4E4E7';
+        ctx.fillStyle = isWin ? (theme.text || theme.primary) : theme.inkSecondary;
         ctx.fillText(txt, chipX + 11, chipY + 20);
         chipX += cw + 8;
       }
     }
   } else if (hasBottomBanner && topRepos.length > 0 && availShowdownH >= 112) {
     const boxH = Math.min(isSquare ? 245 : 136, availShowdownH);
-    ctx.fillStyle = '#050505';
-    ctx.strokeStyle = '#262626';
+    ctx.fillStyle = theme.surface;
+    ctx.strokeStyle = theme.borderStrong;
     ctx.lineWidth = 1;
     ctx.fillRect(pad, afterGridY, gridW, boxH);
     ctx.strokeRect(pad + 0.5, afterGridY + 0.5, gridW - 1, boxH - 1);
@@ -2217,11 +2357,11 @@ function renderFlexCanvas() {
       const pillTxt = `GITHUB.COM/${ghOwner.toUpperCase()}`;
       ctx.font = `700 13px ${CANVAS_MONO}`;
       const pw = ctx.measureText(pillTxt).width + 20;
-      ctx.fillStyle = '#000000';
-      ctx.strokeStyle = '#262626';
+      ctx.fillStyle = theme.bg;
+      ctx.strokeStyle = theme.borderStrong;
       ctx.fillRect(W - pad - pw - 14, afterGridY + 11, pw, 26);
       ctx.strokeRect(W - pad - pw - 13.5, afterGridY + 11.5, pw - 1, 25);
-      ctx.fillStyle = '#E4E4E7';
+      ctx.fillStyle = theme.inkSecondary;
       ctx.fillText(pillTxt, W - pad - pw - 4, afterGridY + 29);
     }
 
@@ -2231,19 +2371,19 @@ function renderFlexCanvas() {
       for (let i = 0; i < Math.min(4, topRepos.length); i += 1) {
         const r = topRepos[i];
         const val = r.totalDownloads || r.installerDownloads || 0;
-        ctx.fillStyle = '#FFFFFF';
+        ctx.fillStyle = theme.ink;
         ctx.font = `700 16px ${CANVAS_MONO}`;
         ctx.fillText(fitText(ctx, `${r.repo} (${r.latestTag})`, 260), pad + 18, rowY);
 
         const barX = pad + 290;
         const barMaxW = gridW - 445;
         const barW = Math.max(8, Math.round((val / maxHits) * barMaxW));
-        ctx.fillStyle = '#141414';
+        ctx.fillStyle = theme.barTrack;
         ctx.fillRect(barX, rowY - 12, barMaxW, 14);
-        ctx.fillStyle = i === 0 ? theme.primary : '#52525B';
+        ctx.fillStyle = i === 0 ? theme.primary : theme.barMuted;
         ctx.fillRect(barX, rowY - 12, barW, 14);
 
-        ctx.fillStyle = '#FFFFFF';
+        ctx.fillStyle = theme.ink;
         ctx.font = `600 15px ${CANVAS_MONO}`;
         ctx.textAlign = 'right';
         ctx.fillText(`${fmtInt(val)} hits`, W - pad - 18, rowY);
@@ -2258,17 +2398,17 @@ function renderFlexCanvas() {
       const chipH = 66;
       topRepos.slice(0, chipCount).forEach((r, idx) => {
         const cx = pad + 18 + idx * (chipW + chipGap);
-        ctx.fillStyle = '#000000';
-        ctx.strokeStyle = idx === 0 ? theme.border : '#262626';
+        ctx.fillStyle = theme.bg;
+        ctx.strokeStyle = idx === 0 ? theme.accentBorder : theme.borderStrong;
         ctx.lineWidth = 1;
         ctx.fillRect(cx, chipY, chipW, chipH);
         ctx.strokeRect(cx + 0.5, chipY + 0.5, chipW - 1, chipH - 1);
 
-        ctx.fillStyle = '#FFFFFF';
+        ctx.fillStyle = theme.ink;
         ctx.font = `700 15px ${CANVAS_SANS}`;
         ctx.fillText(fitText(ctx, r.repo, chipW - 22), cx + 11, chipY + 25);
 
-        ctx.fillStyle = idx === 0 ? (theme.text || theme.primary) : '#A1A1AA';
+        ctx.fillStyle = idx === 0 ? (theme.text || theme.primary) : theme.inkMuted;
         ctx.font = `700 14px ${CANVAS_MONO}`;
         const statTxt = `${fmtCompact(r.totalDownloads)} hits | ${r.latestTag}`;
         ctx.fillText(fitText(ctx, statTxt, chipW - 22), cx + 11, chipY + 49);
@@ -2277,7 +2417,7 @@ function renderFlexCanvas() {
   }
 
   // Footer instrument bar
-  ctx.fillStyle = '#71717A';
+  ctx.fillStyle = theme.inkDim;
   ctx.font = `600 15px ${CANVAS_MONO}`;
   ctx.fillText('127.0.0.1 | 0 DEPS | LOCAL-FIRST | ZERO TELEMETRY', pad, footerY);
 
@@ -2301,10 +2441,11 @@ function syncFlexControlInputs() {
   $('btnPresetGithub').classList.toggle('active', state.flex.preset === 'github');
   $('btnPresetNpm').classList.toggle('active', state.flex.preset === 'npm');
   $('btnPresetVibehub').classList.toggle('active', state.flex.preset === 'vibehub');
-  const normAccent = state.flex.accent === 'mono' ? 'mono' : state.flex.accent === 'cyan' ? 'cyan' : 'orange';
-  $('btnAccentOrange')?.classList.toggle('active', normAccent === 'orange');
-  $('btnAccentMono')?.classList.toggle('active', normAccent === 'mono');
-  $('btnAccentCyan')?.classList.toggle('active', normAccent === 'cyan');
+  const normTheme = resolvePrecisionTheme(state.flex.accent || state.theme).id;
+  $('btnAccentSignalOled')?.classList.toggle('active', normTheme === 'signal-oled');
+  $('btnAccentDaylightPaper')?.classList.toggle('active', normTheme === 'daylight-paper');
+  $('btnAccentLabIce')?.classList.toggle('active', normTheme === 'lab-ice');
+  $('btnAccentSwissMono')?.classList.toggle('active', normTheme === 'swiss-mono');
   $('btnSnippetSocial').classList.toggle('active', state.flex.snippetMode === 'social');
   $('btnSnippetBadge').classList.toggle('active', state.flex.snippetMode === 'badge');
   $('flexHeadline').value = state.flex.headline;
@@ -2321,7 +2462,7 @@ function syncFlexControlInputs() {
 function applyFlexPreset(presetId) {
   if (!state.snapshot) return;
   const patch = buildPresetPatch(presetId, state.snapshot);
-  Object.assign(state.flex, patch, { accent: 'orange' });
+  Object.assign(state.flex, patch, { accent: state.theme });
   syncFlexControlInputs();
   renderFlexCanvas();
 }
@@ -2332,6 +2473,7 @@ function openFlexModal() {
   if (!state.flex.subtitle) {
     state.flex.subtitle = state.snapshot.brandName || 'My Studio';
   }
+  state.flex.accent = state.theme;
   if (!flexInitialized) {
     flexInitialized = true;
     const hasPkgs = Boolean(state.snapshot.packages?.configured || Number(state.snapshot.totals?.packageMonthlyDownloads || 0) > 0);
@@ -2887,6 +3029,7 @@ function wireEvents() {
   $('btnClosePalette')?.addEventListener('click', () => closeCommandPalette());
   $('btnShortcuts')?.addEventListener('click', () => openShortcutsModal());
   $('btnCloseShortcuts')?.addEventListener('click', () => closeShortcutsModal());
+  $('btnThemeToggle')?.addEventListener('click', () => cycleTheme());
   $('btnDenseToggle')?.addEventListener('click', () => applyDenseMode(!state.denseMode));
   $('btnRefresh').addEventListener('click', () => loadSnapshot(true));
   $('btnFlexCard').addEventListener('click', () => openFlexModal());
@@ -3252,12 +3395,15 @@ function wireEvents() {
     renderFlexCanvas();
   });
 
-  for (const [btnId, accentKey] of [['btnAccentOrange', 'orange'], ['btnAccentMono', 'mono'], ['btnAccentCyan', 'cyan']]) {
+  for (const [btnId, themeId] of [
+    ['btnAccentSignalOled', 'signal-oled'],
+    ['btnAccentDaylightPaper', 'daylight-paper'],
+    ['btnAccentLabIce', 'lab-ice'],
+    ['btnAccentSwissMono', 'swiss-mono'],
+  ]) {
     $(btnId)?.addEventListener('click', () => {
-      state.flex.accent = accentKey;
-      $('btnAccentOrange')?.classList.toggle('active', accentKey === 'orange');
-      $('btnAccentMono')?.classList.toggle('active', accentKey === 'mono');
-      $('btnAccentCyan')?.classList.toggle('active', accentKey === 'cyan');
+      state.flex.accent = themeId;
+      syncFlexControlInputs();
       renderFlexCanvas();
     });
   }
@@ -3534,6 +3680,9 @@ function wireEvents() {
     } else if (k === '5') {
       ev.preventDefault();
       jumpToSection('inboxPanel');
+    } else if (k === 't') {
+      ev.preventDefault();
+      cycleTheme();
     } else if (k === 'd') {
       ev.preventDefault();
       applyDenseMode(!state.denseMode);
@@ -3561,8 +3710,10 @@ function wireEvents() {
 
 async function init() {
   try {
+    applyTheme(window.localStorage.getItem(THEME_STORAGE_KEY) || 'signal-oled', false, false);
     applyDenseMode(window.localStorage.getItem(DENSITY_STORAGE_KEY) === 'dense', false);
   } catch {
+    applyTheme('signal-oled', false, false);
     applyDenseMode(false, false);
   }
   wireEvents();

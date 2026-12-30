@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BooByte Pulse | Local-First Release &amp; Channel Analytics</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="/theme-init.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -25,6 +26,7 @@
 
       <div class="topbar-actions">
         <button id="btnCmdPalette" type="button" class="btn" title="Open Command Palette (Ctrl+K or /)">Cmd+K</button>
+        <button id="btnThemeToggle" type="button" class="btn mono" title="Cycle Precision Instrument Theme ([T])">[THEME: SIGNAL OLED]</button>
         <button id="btnDenseToggle" type="button" class="btn mono" aria-pressed="false" title="Toggle compact dense density ([D])">[DENSE]</button>
         <button id="btnFlexCard" type="button" class="btn btn-primary">Flex Card PNG</button>
         <button id="btnDemoToggle" type="button" class="btn btn-gold">Demo Mode</button>
@@ -397,7 +399,7 @@
 
     <footer class="app-footer">
       <div>BooByte Pulse <span id="footerVersion" class="mono">v1.0.0</span> | Local-first on 127.0.0.1 | Zero telemetry</div>
-      <div class="kbd-hint">Keys: [Ctrl+K /] Palette | [R] Refresh | [1-5] Jump | [D] Dense | [C] curl | [E] JSON | [?] Help</div>
+      <div class="kbd-hint">Keys: [Ctrl+K /] Palette | [T] Theme | [D] Dense | [R] Refresh | [1-5] Jump | [C] curl | [E] JSON | [?] Help</div>
       <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a> | <a id="footerStarGithub" href="https://github.com/BooByteStudio/Pulse" target="_blank" rel="noopener noreferrer">Star on GitHub</a></div>
     </footer>
   </div>
@@ -435,6 +437,7 @@
         <div class="shortcut-row"><span>Jump to Releases &amp; Traffic</span><kbd>3</kbd></div>
         <div class="shortcut-row"><span>Jump to Growth Monitor</span><span><kbd>4</kbd> / <kbd>G</kbd></span></div>
         <div class="shortcut-row"><span>Jump to Unified Inbox</span><kbd>5</kbd></div>
+        <div class="shortcut-row"><span>Cycle Precision Theme (4 Presets)</span><kbd>T</kbd></div>
         <div class="shortcut-row"><span>Toggle [DENSE] Compact Mode</span><kbd>D</kbd></div>
         <div class="shortcut-row"><span>Copy Agent Snapshot curl</span><kbd>C</kbd></div>
         <div class="shortcut-row"><span>Copy Snapshot JSON</span><kbd>E</kbd></div>
@@ -524,11 +527,12 @@
           </div>
 
           <div class="field">
-            <label>OLED Accent Palette</label>
-            <div class="seg-group seg-group-3">
-              <button id="btnAccentOrange" type="button" class="seg-btn active">Signal Orange</button>
-              <button id="btnAccentMono" type="button" class="seg-btn">Monochrome</button>
-              <button id="btnAccentCyan" type="button" class="seg-btn">Cyan</button>
+            <label>Instrument Card Theme</label>
+            <div class="seg-group">
+              <button id="btnAccentSignalOled" type="button" class="seg-btn active">Signal OLED</button>
+              <button id="btnAccentDaylightPaper" type="button" class="seg-btn">Daylight Paper</button>
+              <button id="btnAccentLabIce" type="button" class="seg-btn">Lab Ice</button>
+              <button id="btnAccentSwissMono" type="button" class="seg-btn">Swiss Mono</button>
             </div>
           </div>
 

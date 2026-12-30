@@ -2286,6 +2286,8 @@ test('Precision Instrument UI (Signal Orange #FF4F17 on #000000 OLED), 7 craft t
   assert.equal(html.includes('id="cmdPaletteModal"'), true);
   assert.equal(html.includes('id="shortcutsModal"'), true);
   assert.equal(html.includes('id="btnDenseToggle"'), true);
+  assert.equal(html.includes('id="btnThemeToggle"'), true);
+  assert.equal(html.includes('src="/theme-init.js"'), true);
   assert.equal(html.includes('id="telemetryRail"'), true);
   assert.equal(html.includes('data-copy-curl="/api/snapshot"'), true);
   assert.equal(html.includes('data-copy-json="snapshot"'), true);
@@ -2295,9 +2297,48 @@ test('Precision Instrument UI (Signal Orange #FF4F17 on #000000 OLED), 7 craft t
   assert.equal(js.includes('SYNCED ${elapsedMs}ms'), true);
   assert.equal(js.includes('openCommandPalette'), true);
   assert.equal(js.includes('applyDenseMode'), true);
+  assert.equal(js.includes('applyTheme'), true);
+  assert.equal(js.includes('cycleTheme'), true);
   assert.equal(js.includes('renderTelemetryRail'), true);
   assert.equal(/innerHTML/i.test(js), false, 'ui/app.js must never use innerHTML');
   assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(html), false, 'ui/index.html must stay 100% strict CSP compliant');
+
+  // 4. All 4 Curated Precision Instrument Theme Presets (Dark OLED + Light Daylight)
+  for (const themeName of ['signal-oled', 'daylight-paper', 'lab-ice', 'swiss-mono']) {
+    assert.equal(css.includes(`html[data-theme="${themeName}"]`), true, `styles.css must define html[data-theme="${themeName}"]`);
+    assert.equal(js.includes(`'${themeName}'`), true, `app.js must support ${themeName}`);
+  }
+  assert.equal(css.includes('#F8F8F7'), true, 'daylight-paper surface missing');
+  assert.equal(css.includes('#D93805'), true, 'daylight-paper high-contrast Signal Orange missing');
+  assert.equal(css.includes('#38BDF8'), true, 'lab-ice Instrument Ice accent missing');
+  assert.equal(css.includes('#09090B'), true, 'swiss-mono/daylight-paper stark ink missing');
+  assert.equal(css.includes('color-scheme: light;'), true, 'light themes must set color-scheme: light');
+  const themeInitJs = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'theme-init.js'), 'utf8');
+  assert.equal(themeInitJs.includes('boobyte_pulse_theme'), true);
+  assert.equal(html.includes('id="btnAccentDaylightPaper"'), true);
+  assert.equal(html.includes('id="btnAccentLabIce"'), true);
+  assert.equal(html.includes('id="btnAccentSwissMono"'), true);
+});
+
+test('server serves zero-flash /theme-init.js with strict CSP and application/javascript', async () => {
+  const dir = makeTempDir();
+  const store = createConfigStore(dir);
+  const app = createPulseServer({ port: 0, store, demoMode: true });
+  const info = await app.listen();
+  try {
+    const res = await rawHttp({
+      port: info.port,
+      reqPath: '/theme-init.js',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(res.status, 200);
+    assert.match(String(res.headers['content-type']), /application\/javascript/);
+    assert.match(String(res.headers['content-security-policy']), /script-src 'self'/);
+    assert.equal(res.text.includes('boobyte_pulse_theme'), true);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, zero buzzword copy', () => {

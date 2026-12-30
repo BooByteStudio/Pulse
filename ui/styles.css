@@ -1,5 +1,7 @@
-/* BooByte Pulse - Precision Instrument UI (Signal Orange #FF4F17 on Pure #000000 OLED) */
-:root {
+/* BooByte Pulse - Precision Instrument UI (4 Curated Dark OLED + Light Daylight Themes) */
+:root,
+html[data-theme="signal-oled"] {
+  color-scheme: dark;
   --bg: #000000;
   --chrome: #050505;
   --surface: #050505;
@@ -8,6 +10,7 @@
   --border: #1F1F1F;
   --border-strong: #262626;
   --border-hover: #3F3F46;
+  --spark-divider: #141414;
   --text: #FFFFFF;
   --text-secondary: #E4E4E7;
   --text-muted: #A1A1AA;
@@ -16,9 +19,12 @@
   --accent-text: #FF6B3D;
   --accent-bg: rgba(255, 79, 23, 0.12);
   --accent-border: rgba(255, 79, 23, 0.5);
+  --btn-primary-fg: #000000;
   --red: #EF4444;
+  --red-hover: #FCA5A5;
   --red-bg: rgba(239, 68, 68, 0.12);
   --red-border: rgba(239, 68, 68, 0.45);
+  --backdrop: rgba(0, 0, 0, 0.88);
   --radius: 2px;
   --radius-sm: 1px;
   --shell-pad: 16px 20px 40px;
@@ -29,6 +35,87 @@
   --kpi-font: 30px;
   --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+html[data-theme="daylight-paper"] {
+  color-scheme: light;
+  --bg: #F8F8F7;
+  --chrome: #F0F0EE;
+  --surface: #FFFFFF;
+  --surface-2: #FFFFFF;
+  --surface-3: #EAEAE6;
+  --border: #E4E4E7;
+  --border-strong: #D4D4D8;
+  --border-hover: #A1A1AA;
+  --spark-divider: #E4E4E7;
+  --text: #09090B;
+  --text-secondary: #18181B;
+  --text-muted: #52525B;
+  --text-dim: #71717A;
+  --accent: #D93805;
+  --accent-text: #C23508;
+  --accent-bg: rgba(217, 56, 5, 0.09);
+  --accent-border: rgba(217, 56, 5, 0.42);
+  --btn-primary-fg: #FFFFFF;
+  --red: #DC2626;
+  --red-hover: #991B1B;
+  --red-bg: rgba(220, 38, 38, 0.09);
+  --red-border: rgba(220, 38, 38, 0.4);
+  --backdrop: rgba(9, 9, 11, 0.45);
+}
+
+html[data-theme="lab-ice"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --chrome: #050505;
+  --surface: #050505;
+  --surface-2: #0A0A0A;
+  --surface-3: #121212;
+  --border: #1F1F1F;
+  --border-strong: #262626;
+  --border-hover: #3F3F46;
+  --spark-divider: #141414;
+  --text: #FFFFFF;
+  --text-secondary: #E4E4E7;
+  --text-muted: #A1A1AA;
+  --text-dim: #71717A;
+  --accent: #38BDF8;
+  --accent-text: #7DD3FC;
+  --accent-bg: rgba(56, 189, 248, 0.12);
+  --accent-border: rgba(56, 189, 248, 0.48);
+  --btn-primary-fg: #000000;
+  --red: #EF4444;
+  --red-hover: #FCA5A5;
+  --red-bg: rgba(239, 68, 68, 0.12);
+  --red-border: rgba(239, 68, 68, 0.45);
+  --backdrop: rgba(0, 0, 0, 0.88);
+}
+
+html[data-theme="swiss-mono"] {
+  color-scheme: light;
+  --bg: #FFFFFF;
+  --chrome: #F4F4F5;
+  --surface: #FFFFFF;
+  --surface-2: #FAFAFA;
+  --surface-3: #E4E4E7;
+  --border: #E4E4E7;
+  --border-strong: #D4D4D8;
+  --border-hover: #71717A;
+  --spark-divider: #E4E4E7;
+  --text: #09090B;
+  --text-secondary: #18181B;
+  --text-muted: #52525B;
+  --text-dim: #71717A;
+  --accent: #18181B;
+  --accent-text: #09090B;
+  --accent-bg: rgba(24, 24, 27, 0.08);
+  --accent-border: rgba(24, 24, 27, 0.42);
+  --btn-primary-fg: #FFFFFF;
+  --red: #DC2626;
+  --red-hover: #991B1B;
+  --red-bg: rgba(220, 38, 38, 0.09);
+  --red-border: rgba(220, 38, 38, 0.4);
+  --backdrop: rgba(9, 9, 11, 0.45);
 }
 
 html[data-density="dense"] {
@@ -319,14 +406,14 @@ html[data-density="dense"] .topbar {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #000000;
+  color: var(--btn-primary-fg);
   font-weight: 700;
 }
 
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-text);
   border-color: var(--accent-text);
-  color: #000000;
+  color: var(--btn-primary-fg);
 }
 
 .btn-gold {
@@ -363,14 +450,14 @@ html[data-density="dense"] .topbar {
 .btn-danger:hover:not(:disabled) {
   border-color: var(--red);
   background: rgba(239, 68, 68, 0.2);
-  color: #FCA5A5;
+  color: var(--red-hover);
 }
 
 .btn-quit-armed,
 .btn-quit-armed:hover:not(:disabled) {
   background: var(--red);
   border-color: var(--red);
-  color: #000000;
+  color: #FFFFFF;
   font-weight: 700;
 }
 
@@ -563,7 +650,7 @@ html[data-density="dense"] .topbar {
   height: 22px;
   width: 100%;
   margin-top: 2px;
-  border-top: 1px solid #141414;
+  border-top: 1px solid var(--spark-divider);
   padding-top: 3px;
 }
 
@@ -1350,7 +1437,7 @@ html[data-density="dense"] .mini-metric {
   position: fixed;
   inset: 0;
   z-index: 900;
-  background: rgba(0, 0, 0, 0.88);
+  background: var(--backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
