@@ -157,6 +157,19 @@ const MCP_CLIENT_CONFIG_SNIPPET = JSON.stringify(
   null,
   2
 );
+const OPENCODE_MCP_CONFIG_SNIPPET = JSON.stringify(
+  {
+    mcp: {
+      'boobyte-pulse': {
+        type: 'local',
+        command: ['npx', '-y', 'boobyte-pulse', '--mcp'],
+        enabled: true,
+      },
+    },
+  },
+  null,
+  2
+);
 
 const state = {
   snapshot: null,
@@ -587,7 +600,8 @@ function getPaletteCommands() {
     { id: 'jump-5', label: 'Jump: [5] Unified Comment & Support Inbox', hint: '5', run: () => jumpToSection('inboxPanel') },
     { id: 'tab-support', label: 'Open Headless Support Inbox Tab', hint: 'INBOX', run: () => { state.inboxTab = 'support'; if (state.snapshot) { renderInbox(state.snapshot); renderSupportInbox(state.snapshot); } jumpToSection('inboxPanel'); } },
     { id: 'tab-drafts', label: 'Open Local Draft Queue Tab', hint: 'Q', run: () => { state.inboxTab = 'drafts'; if (state.snapshot) updateInboxTabUi(state.snapshot); renderDraftQueue(); jumpToSection('inboxPanel'); } },
-    { id: 'copy-mcp', label: '[MCP Config] Copy Read-Only MCP Server JSON (npx --mcp)', hint: 'MCP', run: () => copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied read-only MCP server JSON config.') },
+    { id: 'copy-mcp', label: '[MCP Config] Copy Standard MCP JSON (Claude/Cursor/Antigravity/LM Studio)', hint: 'MCP', run: () => copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied standard mcpServers JSON config.') },
+    { id: 'copy-mcp-opencode', label: '[MCP Config] Copy OpenCode MCP JSON ("mcp")', hint: 'MCP', run: () => copyClipboardPayload(OPENCODE_MCP_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied OpenCode MCP JSON config.') },
     { id: 'copy-curl', label: 'Copy Agent Snapshot curl Command', hint: 'C', run: () => copyClipboardPayload(buildCurlCommand('/api/snapshot'), $('btnCopySnapCurl'), 'Copied snapshot curl command.') },
     { id: 'copy-json', label: 'Copy Full Snapshot JSON', hint: 'E', run: () => copyClipboardPayload(buildJsonPayload('snapshot'), $('btnCopySnapJson'), 'Copied snapshot JSON.') },
     { id: 'flex', label: 'Open OLED Flex Card PNG Studio', hint: 'F', run: () => openFlexModal() },
@@ -3052,6 +3066,19 @@ function wireEvents() {
 
   $('btnCopyMcpConfig')?.addEventListener('click', () => {
     copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied read-only MCP server JSON config.');
+  });
+  $('btnSettingsCopyMcpStd')?.addEventListener('click', () => {
+    copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnSettingsCopyMcpStd'), 'Copied standard mcpServers JSON config.');
+    if ($('mcpQuickConnectHint')) $('mcpQuickConnectHint').textContent = 'Copied standard mcpServers JSON (Claude Code, Cursor, Antigravity, LM Studio).';
+  });
+  $('btnSettingsCopyMcpOpenCode')?.addEventListener('click', () => {
+    copyClipboardPayload(OPENCODE_MCP_CONFIG_SNIPPET, $('btnSettingsCopyMcpOpenCode'), 'Copied OpenCode MCP JSON config.');
+    if ($('mcpQuickConnectHint')) $('mcpQuickConnectHint').textContent = 'Copied OpenCode ("mcp") JSON snippet for opencode.json.';
+  });
+  $('btnSettingsCopyCurl')?.addEventListener('click', () => {
+    const cmd = buildCurlCommand('/api/snapshot');
+    copyClipboardPayload(cmd, $('btnSettingsCopyCurl'), 'Copied loopback snapshot curl command.');
+    if ($('mcpQuickConnectHint')) $('mcpQuickConnectHint').textContent = `Copied: ${cmd}`;
   });
 
   // 1-Click [Copy curl] & [Copy JSON] micro-actions across panels

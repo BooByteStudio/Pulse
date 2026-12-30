@@ -685,6 +685,16 @@
           <input id="cfgPublishDir" class="input mono" type="text" maxlength="260" placeholder="e.g. C:\BooByte\Publish">
         </div>
 
+        <div class="field full section-divider">Local AI / MCP Quick-Connect (Read-Only, OTP-Safe, 0 Deps)</div>
+        <div class="field full oauth-connect-box">
+          <div class="oauth-connect-actions">
+            <button id="btnSettingsCopyMcpStd" type="button" class="btn btn-sm btn-primary">Copy Standard MCP JSON</button>
+            <button id="btnSettingsCopyMcpOpenCode" type="button" class="btn btn-sm">Copy OpenCode MCP JSON</button>
+            <button id="btnSettingsCopyCurl" type="button" class="btn btn-sm">Copy Snapshot curl</button>
+          </div>
+          <div id="mcpQuickConnectHint" class="field-hint">Works with Claude Code, Cursor, Antigravity, LM Studio (mcpServers), and OpenCode (mcp). Strictly read-only (5 tools, 0 write access, automatic OTP/2FA &amp; secret scrubbing).</div>
+        </div>
+
         <div class="field full section-divider">2-Click Stateless OAuth Connect (Optional, 127.0.0.1 PKCE)</div>
         <div class="field full oauth-connect-box">
           <div class="oauth-connect-actions">

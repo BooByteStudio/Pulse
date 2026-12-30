@@ -2551,6 +2551,34 @@ test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-onl
   }
 });
 
+test('CHANGELOG.md and Local AI / MCP Quick-Connect (standard mcpServers + OpenCode mcp + curl) stay intact and CSP-safe', () => {
+  const changelogPath = path.join(REPO_ROOT, 'CHANGELOG.md');
+  assert.equal(fs.existsSync(changelogPath), true, 'CHANGELOG.md must exist at repo root');
+  const changelog = fs.readFileSync(changelogPath, 'utf8');
+  assert.equal(changelog.includes('## [1.1.0] - Unreleased'), true);
+  assert.equal(changelog.includes('## [1.0.0] - 2026-12-28'), true);
+  assert.equal(changelog.includes('GitHub Asset Hits'), true);
+  assert.equal(changelog.includes('Administration: Read-only'), true);
+  assert.equal(changelog.includes('Signal OLED'), true);
+  assert.equal(changelog.includes('--mcp'), true);
+  assert.equal(/[\u2013\u2014]/.test(changelog), false, 'CHANGELOG.md must contain zero em/en dashes');
+
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+  const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+
+  assert.equal(html.includes('id="btnSettingsCopyMcpStd"'), true);
+  assert.equal(html.includes('id="btnSettingsCopyMcpOpenCode"'), true);
+  assert.equal(html.includes('id="btnSettingsCopyCurl"'), true);
+  assert.equal(js.includes('OPENCODE_MCP_CONFIG_SNIPPET'), true);
+  assert.equal(js.includes("type: 'local'"), true);
+  assert.equal(js.includes('copy-mcp-opencode'), true);
+  assert.equal(readme.includes('opencode.json'), true);
+  assert.equal(readme.includes('CHANGELOG.md'), true);
+  assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(html), false);
+  assert.equal(/innerHTML/i.test(js), false);
+});
+
 test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, zero buzzword copy', () => {
   const skipDirs = new Set(['node_modules', '.git', 'release', 'docs']);
   const checkExts = new Set(['.mjs', '.js', '.html', '.css', '.svg', '.md', '.json', '.ps1', '.txt', '.yml']);

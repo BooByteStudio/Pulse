@@ -58,7 +58,7 @@ Give **Claude Code**, **Cursor**, **Antigravity**, **OpenCode / SAI**, **LM Stud
 - **Strictly read-only (0 write/mutation tools):** No tool can post comments, edit drafts, modify config, or send email.
 - **Automatic OTP / 2FA & secret scrubbing:** Strips 4-to-8-digit verification codes, magic login/verification links, and any credential keys before returning JSON to the LLM (`OTP_LEAK_COUNT=0`).
 
-Drop this single block into your MCP client config (or click `[MCP]` / `Ctrl+K -> [MCP Config]` inside the Pulse dashboard):
+Drop this single block into your MCP client config (or copy standard `mcpServers`, OpenCode `"mcp"`, or `curl` from `[MCP]` / **Settings -> Local AI / MCP Quick-Connect** / `Ctrl+K`):
 
 ```json
 {
@@ -66,6 +66,20 @@ Drop this single block into your MCP client config (or click `[MCP]` / `Ctrl+K -
     "boobyte-pulse": {
       "command": "npx",
       "args": ["-y", "boobyte-pulse", "--mcp"]
+    }
+  }
+}
+```
+
+OpenCode (`opencode.json`) format:
+
+```json
+{
+  "mcp": {
+    "boobyte-pulse": {
+      "type": "local",
+      "command": ["npx", "-y", "boobyte-pulse", "--mcp"],
+      "enabled": true
     }
   }
 }
@@ -162,4 +176,4 @@ Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key w
 - **Code:** GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](./LICENSE).
 - **Trademarks:** `BooByte`, `BooByte Studio`, and `BooByte Pulse` are trademarks of BOOBYTE LLC and are not granted under the AGPL-3.0 copyright license. Modified forks or third-party hosted deployments must follow [TRADEMARK.md](./TRADEMARK.md) and AGPL-3.0 source disclosure terms.
 
-Built by [BooByte Studio](https://boobyte.com) | [boobyte.com/pulse](https://boobyte.com/pulse)
+Built by [BooByte Studio](https://boobyte.com) | [boobyte.com/pulse](https://boobyte.com/pulse) | [CHANGELOG.md](./CHANGELOG.md)

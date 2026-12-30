@@ -39,6 +39,7 @@
     "LICENSE",
     "TRADEMARK.md",
     "SECURITY.md",
+    "CHANGELOG.md",
     "README.md"
   ],
   "scripts": {
