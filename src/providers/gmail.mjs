@@ -25,6 +25,9 @@ export const PRIORITY_GMAIL_QUERY = [
   'from:youtube.com',
   'to:support@boobyte.com',
   'to:licenses@boobyte.com',
+  'from:mailer-daemon',
+  '"Mail Delivery Subsystem"',
+  '"Delivery Status Notification"',
   'dmca',
   '"founding builder"',
   'vibehub',
@@ -86,6 +89,8 @@ const STRIPE_DOMAIN_RE = /(?:@stripe\.com|stripe\.com)/i;
 const ROUTINE_MARKETING_RE = /(?:monthly\s+digest|webinar|newsletter|product\s+updates|upcoming\s+event|join\s+us\s+at|save\s+your\s+seat)/i;
 
 const P1_CI_FAILURE_RE = /(?:\bRun\s+failed:|workflow\s+(?:run\s+)?failed|\bci\b.*\bfailed\b|all\s+jobs\s+have\s+failed)/i;
+const P1_OUTREACH_BOUNCE_RE =
+  /(?:\bmailer-daemon\b|mail\s+delivery\s+subsystem|delivery\s+status\s+notification|delivery\s+(?:has\s+failed|incomplete)|undeliverable|address\s+not\s+found|returned\s+mail)/i;
 const P1_ACCOUNT_SECURITY_RE =
   /(?:two-?factor\s+(?:authentication|auth)|(?:\b2fa\b\s+(?:enabled|disabled|updated|added|removed|changed|turned))|password\s+(?:was\s+)?(?:changed|reset|updated)|security\s+key\s+(?:added|removed|registered|deleted)|passkey\s+(?:added|removed|registered)|recovery\s+codes?\s+(?:generated|viewed|downloaded)|new\s+(?:device|sign-?in|login)\s+(?:detected|from))/i;
 const ROUTINE_PUBLISH_RE =
@@ -199,12 +204,20 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     };
   }
 
-  // 2. Engineering CI Failure & Account Security notices -> P1 High-Touch
+  // 2. Engineering CI Failure, Outbound Outreach Bounces & Account Security notices -> P1 High-Touch
   if (P1_CI_FAILURE_RE.test(haystack)) {
     return {
       priority: 'P1',
       priorityLabel: 'P1 High-Touch',
       category: 'Engineering / CI Alert',
+      folder,
+    };
+  }
+  if (P1_OUTREACH_BOUNCE_RE.test(haystack)) {
+    return {
+      priority: 'P1',
+      priorityLabel: 'P1 High-Touch',
+      category: 'Outreach Bounce',
       folder,
     };
   }

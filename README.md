@@ -1,16 +1,18 @@
 # BooByte Pulse
 
 [![CI](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](./LICENSE)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-FF4F17.svg)](./LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-22E58A.svg)](./package.json)
 
-**Local-first release, package, and video analytics dashboard with a unified social comment inbox.**
+**Zero-dependency local-first analytics dashboard + read-only OTP-safe MCP server (`AGPL-3.0-only`).**
 
-BooByte Pulse runs as a zero-dependency Node.js server bound strictly to `127.0.0.1`. It pulls **GitHub Releases**, **npm / PyPI / Docker Hub download counts**, and **YouTube channel stats** out of the box with zero API keys, and optionally connects to official **Instagram Business**, **Facebook Page**, **TikTok Display API v2**, and **X API v2** accounts using an encrypted local credential vault.
+BooByte Pulse runs strictly on `127.0.0.1` with **0 runtime npm dependencies**, **zero cloud backend**, **zero signup**, and **zero telemetry**. Track **GitHub Asset Hits & 14-day Repo Traffic** (zero token needed for public stars/releases; optional **Fine-Grained PAT** with `Administration: Read-only` + `Metadata: Read-only`, zero write access), **npm / PyPI / Docker Hub**, **YouTube**, **Instagram / Facebook Reels**, **TikTok**, **X**, and a **read-only Gmail support inbox** (`OTP_LEAK_COUNT=0`) across **4 Precision Instrument themes** (`Signal OLED`, `Daylight Paper` light mode, `Lab Ice`, `Swiss Mono`) using 100% OS system fonts.
 
-No cloud backend. No account signup. Zero telemetry.
+- **Try instantly in Demo Mode:** `npx -y boobyte-pulse --demo`
+- **Start live local dashboard (`127.0.0.1:8791`):** `npx -y boobyte-pulse`
+- **Connect local AI agents (read-only OTP-safe 5-tool MCP server):** `npx -y boobyte-pulse --mcp`
 
-**Watch the 2-minute 4K walkthrough & 60-second setup:** [BooByte Pulse v1.0.0 Launch Demo on YouTube](https://www.youtube.com/watch?v=mdaYaF6TC1Y)
+**Watch the 2-minute 4K walkthrough (v1.0.0 Windows installer & setup):** [BooByte Pulse v1.0.0 Launch Demo on YouTube](https://www.youtube.com/watch?v=mdaYaF6TC1Y) | [Windows Installer Release (`v1.0.0`)](https://github.com/BooByteStudio/Pulse/releases/tag/v1.0.0)
 
 ![BooByte Pulse Dashboard](docs/screenshot-dashboard.png)
 
@@ -18,14 +20,17 @@ No cloud backend. No account signup. Zero telemetry.
 
 ## Quickstart
 
-Requires **Node.js 20.11+** (zero external npm packages installed):
+Requires **Node.js 20.11+** (`0` external npm packages installed):
 
 ```bash
-# Start on http://127.0.0.1:8791/ (opens 10-second setup on first run)
-npx boobyte-pulse
+# Preview every panel, all 4 themes, and the PNG Flex Card Studio with sample data
+npx -y boobyte-pulse --demo
 
-# Or preview every panel and the PNG Flex Card Studio with sample data
-npx boobyte-pulse --demo
+# Start live on http://127.0.0.1:8791/ (opens 10-second zero-key setup on first run)
+npx -y boobyte-pulse
+
+# Or run as a read-only, OTP-safe MCP stdio server for local AI agents (OTP_LEAK_COUNT=0)
+npx -y boobyte-pulse --mcp
 ```
 
 Run from source:
@@ -102,7 +107,8 @@ OpenCode (`opencode.json`) format:
 - **Zero-Key Release & Package Tracking:** Paste a bare handle or a full URL for GitHub (`torvalds` or `https://github.com/org/repo`), YouTube (`@handle` or channel URL), npm (`vite`, `@scope/pkg`, or `npmjs.com` URL), PyPI, or Docker Hub to load live numbers immediately without creating developer portal apps.
 - **Honest GitHub Asset Hits & 14-Day Repo Traffic:** Separates binary installers from checksums/manifests while transparently disclosing that public GitHub Release counts include automated `winget` validation VMs, AV scanners, and mirror bots. Public stars and releases need no token at all; when configured with an optional **Fine-Grained GitHub PAT** (`Selected repositories`, `Administration: Read-only` + `Metadata: Read-only`, short expiry, zero Code/Contents write access), Pulse also queries the GitHub Repo Traffic API for real **14-day unique visitors, clones, and top referrers**. Also tracks open/merged PRs in external package repos such as `microsoft/winget-pkgs`.
 - **Cross-Platform Video Showdown:** Clusters the same video across YouTube, Instagram Reels, Facebook Reels, TikTok, and X by normalized title tokens and a 72-hour publish window so you can compare views side by side in one row.
-- **Local HTML5 Canvas Share Cards (`1200x675` & `1080x1080`):** Exports pure `#000000` OLED PNG milestone cards locally in your browser. Revenue metrics are unchecked by default, and the `boobyte.com/pulse` footer credit is a persisted 1-click toggle.
+- **Precision Instrument UI & 4 Curated Themes (`[T]` / `Ctrl+K`):** Switch effortlessly between **Signal OLED** (default `#000000` + Signal Orange `#FF4F17`), **Daylight Paper** (light mode), **Lab Ice** (dark `#38BDF8`), and **Swiss Mono** (light black-on-white), with `[DENSE]` compact mode (`[D]`), sortable hairline tables, `[Copy curl]`/`[Copy JSON]`/`[MCP]` micro-actions, live runtime telemetry rail, zero-library `crispEdges` SVG sparklines, and 100% OS system fonts.
+- **Local HTML5 Canvas Share Cards (`1200x675` & `1080x1080`):** Exports theme-matched Precision Instrument PNG milestone cards locally in your browser (Dark OLED or Light Daylight). Revenue metrics are unchecked by default, and the `boobyte.com/pulse` footer credit is a persisted 1-click toggle.
 
 ![BooByte Pulse Flex Card Studio](docs/screenshot-flex-card.png)
 
@@ -167,7 +173,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pulse-notify.ps1
 npm test
 ```
 
-Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key wrapping, cross-origin redirect auth stripping, DNS-rebinding and `X-Pulse-Request` CSRF guards, GitHub ETag/403 caching, npm/PyPI/Docker Hub counters, YouTube `@handle` resolution, Meta insight short-circuiting, TikTok/X token rotation, and Video Showdown clustering.
+Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key wrapping, cross-origin redirect auth stripping, DNS-rebinding and `X-Pulse-Request` CSRF guards, GitHub ETag/403 caching and 14-day Repo Traffic API, npm/PyPI/Docker Hub counters, YouTube `@handle` resolution, Meta insight short-circuiting, TikTok/X token rotation, Video Showdown clustering, read-only Gmail Support Inbox triage + OTP redaction (`OTP_LEAK_COUNT=0`), 4 Precision Instrument themes + strict CSP, and the 5-tool read-only stdio MCP server (`--mcp`).
 
 ---
 

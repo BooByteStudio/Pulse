@@ -1400,6 +1400,34 @@ test('Gmail hardening: OTP code redaction, NOISE default fallback, CI Failure P1
   assert.equal(secNotice.priority, 'P1');
   assert.equal(secNotice.category, 'Account Security');
 
+  // 3b. Outbound creator bounce notices (mailer-daemon / Mail Delivery Subsystem / Delivery Status Notification) -> P1 Outreach Bounce
+  const bounce1 = classifySupportEmail({
+    from: 'Mail Delivery Subsystem <mailer-daemon@googlemail.com>',
+    subject: 'Delivery Status Notification (Failure)',
+    snippet: 'Address not found. Your message was not delivered to creator@example.org.',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(bounce1.priority, 'P1');
+  assert.equal(bounce1.category, 'Outreach Bounce');
+
+  const bounce2 = classifySupportEmail({
+    from: 'MAILER-DAEMON@mx.example.net',
+    subject: 'Undeliverable: BooByte Pulse creator pitch',
+    snippet: '550 5.1.1 User unknown',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(bounce2.priority, 'P1');
+  assert.equal(bounce2.category, 'Outreach Bounce');
+
+  const bounce3 = classifySupportEmail({
+    from: 'postmaster@outbound.example.org',
+    subject: 'Delivery Status Notification (Delay)',
+    snippet: 'Delivery incomplete: temporary DNS error reaching newsletter@example.org.',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(bounce3.priority, 'P1');
+  assert.equal(bounce3.category, 'Outreach Bounce');
+
   // 4. Routine "Successfully published", expired OTPs, Instagram FYI, and unmatched promotions -> NOISE
   assert.equal(classifySupportEmail({ from: 'support@npmjs.com', subject: 'Successfully published boobyte-pulse@1.0.0', labelIds: ['INBOX'] }).priority, 'NOISE');
   assert.equal(classifySupportEmail({ from: 'info@x.com', subject: '931019 is your X verification code', labelIds: ['INBOX'] }).priority, 'NOISE');
@@ -2600,6 +2628,14 @@ test('v1.1.0 release manifest (package.json, server.json, CHANGELOG.md) and Loca
   assert.equal(js.includes('copy-mcp-opencode'), true);
   assert.equal(readme.includes('opencode.json'), true);
   assert.equal(readme.includes('CHANGELOG.md'), true);
+  const topFold = readme.split('\n').slice(0, 35).join('\n');
+  assert.equal(topFold.includes('npx -y boobyte-pulse --mcp'), true, 'README top fold must highlight npx -y boobyte-pulse --mcp');
+  assert.equal(topFold.includes('npx -y boobyte-pulse --demo'), true, 'README top fold must highlight demo mode');
+  assert.equal(topFold.includes('0 runtime npm dependencies'), true, 'README top fold must highlight 0 runtime deps');
+  assert.equal(topFold.includes('OTP_LEAK_COUNT=0'), true, 'README top fold must highlight OTP_LEAK_COUNT=0');
+  assert.equal(topFold.includes('Administration: Read-only'), true, 'README top fold must highlight Fine-Grained PAT');
+  assert.equal(topFold.includes('AGPL-3.0-only'), true, 'README top fold must highlight AGPL-3.0-only');
+  assert.equal(topFold.includes('4 Precision Instrument themes'), true, 'README top fold must highlight 4 themes');
   assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(html), false);
   assert.equal(/innerHTML/i.test(js), false);
 });
