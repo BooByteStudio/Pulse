@@ -3,6 +3,7 @@
 [![CI](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/BooByteStudio/Pulse/actions/workflows/ci.yml)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-FF4F17.svg)](./LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-22E58A.svg)](./package.json)
+[![BooByte Pulse MCP server - quality and maintenance score on Glama](https://glama.ai/mcp/servers/BooByteStudio/Pulse/badges/score.svg)](https://glama.ai/mcp/servers/BooByteStudio/Pulse)
 
 **Zero-dependency local-first analytics dashboard + read-only OTP-safe MCP server (`AGPL-3.0-only`).**
 
