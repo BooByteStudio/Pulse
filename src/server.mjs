@@ -54,6 +54,8 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
 function sendJson(res, data, status = 200) {
@@ -62,11 +64,23 @@ function sendJson(res, data, status = 200) {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
   };
-  if (status === 403 || status === 413 || status === 415) {
+  if (status === 403 || status === 405 || status === 413 || status === 415) {
     headers.Connection = 'close';
   }
   res.writeHead(status, headers);
   res.end(JSON.stringify(data));
+}
+
+function parseOriginHeader(rawValue) {
+  const trimmed = String(rawValue || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '__invalid__';
+    return parsed.origin.toLowerCase();
+  } catch {
+    return '__invalid__';
+  }
 }
 
 function readJsonBody(req, maxBytes = MAX_JSON_BODY) {
@@ -144,30 +158,31 @@ export function createPulseServer({
   });
 
   const server = http.createServer(async (req, res) => {
-    const allowedHosts = new Set([`127.0.0.1:${activePort}`, `localhost:${activePort}`]);
-    const allowedOrigins = new Set([`http://127.0.0.1:${activePort}`, `http://localhost:${activePort}`]);
+    const allowedHosts = new Set([
+      `127.0.0.1:${activePort}`,
+      `localhost:${activePort}`,
+      `[::1]:${activePort}`,
+    ]);
+    if (activePort === 80) {
+      allowedHosts.add('127.0.0.1');
+      allowedHosts.add('localhost');
+      allowedHosts.add('[::1]');
+    }
+    const allowedOrigins = new Set([
+      `http://127.0.0.1:${activePort}`,
+      `http://localhost:${activePort}`,
+      `http://[::1]:${activePort}`,
+    ]);
 
-    const hostHeader = String(req.headers.host || '').trim().toLowerCase();
-    if (!allowedHosts.has(hostHeader)) {
+    const rawHost = req.headers.host;
+    const hostHeader = typeof rawHost === 'string' ? rawHost.trim().toLowerCase() : '';
+    if (!hostHeader || !allowedHosts.has(hostHeader)) {
       return sendJson(res, { ok: false, error: 'Forbidden host' }, 403);
     }
 
     const method = (req.method || 'GET').toUpperCase();
-    const isMutating = method === 'POST' || method === 'PUT' || method === 'DELETE';
-    if (isMutating) {
-      const originHeader = String(req.headers.origin || '').trim().toLowerCase();
-      if (originHeader && !allowedOrigins.has(originHeader)) {
-        return sendJson(res, { ok: false, error: 'Forbidden origin' }, 403);
-      }
-      if (String(req.headers['x-pulse-request'] || '').trim() !== '1') {
-        return sendJson(res, { ok: false, error: 'Missing X-Pulse-Request CSRF header' }, 403);
-      }
-      if (method === 'POST' || method === 'PUT') {
-        const contentType = String(req.headers['content-type'] || '').toLowerCase();
-        if (!contentType.startsWith('application/json')) {
-          return sendJson(res, { ok: false, error: 'Expected application/json Content-Type' }, 415);
-        }
-      }
+    if (method === 'TRACE' || method === 'TRACK') {
+      return sendJson(res, { ok: false, error: 'Method not allowed' }, 405);
     }
 
     let url;
@@ -175,6 +190,46 @@ export function createPulseServer({
       url = new URL(req.url || '/', `http://${host}:${activePort}`);
     } catch {
       return sendJson(res, { ok: false, error: 'Invalid request URL' }, 400);
+    }
+
+    const originHeader = String(req.headers.origin || '').trim().toLowerCase();
+    const refererHeader = String(req.headers.referer || '').trim();
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+    const isMutating = method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH';
+    const isApiRoute = url.pathname.startsWith('/api/');
+
+    // Block cross-site browser requests to loopback JSON API routes (stops XS-Leaks / CORS probes)
+    if (isApiRoute && !isMutating) {
+      if (originHeader && !allowedOrigins.has(originHeader)) {
+        return sendJson(res, { ok: false, error: 'Forbidden origin' }, 403);
+      }
+      if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+        return sendJson(res, { ok: false, error: 'Forbidden Sec-Fetch-Site' }, 403);
+      }
+    }
+
+    if (isMutating) {
+      if (originHeader && !allowedOrigins.has(originHeader)) {
+        return sendJson(res, { ok: false, error: 'Forbidden origin' }, 403);
+      }
+      if (refererHeader) {
+        const refererOrigin = parseOriginHeader(refererHeader);
+        if (!allowedOrigins.has(refererOrigin)) {
+          return sendJson(res, { ok: false, error: 'Forbidden referer' }, 403);
+        }
+      }
+      if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+        return sendJson(res, { ok: false, error: 'Forbidden Sec-Fetch-Site' }, 403);
+      }
+      if (String(req.headers['x-pulse-request'] || '').trim() !== '1') {
+        return sendJson(res, { ok: false, error: 'Missing X-Pulse-Request CSRF header' }, 403);
+      }
+      if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        if (!contentType.startsWith('application/json')) {
+          return sendJson(res, { ok: false, error: 'Expected application/json Content-Type' }, 415);
+        }
+      }
     }
 
     try {

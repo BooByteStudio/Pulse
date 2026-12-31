@@ -50,8 +50,8 @@ html[data-theme="daylight-paper"] {
   --spark-divider: #E4E4E7;
   --text: #09090B;
   --text-secondary: #18181B;
-  --text-muted: #52525B;
-  --text-dim: #71717A;
+  --text-muted: #3F3F46;
+  --text-dim: #52525B;
   --accent: #D93805;
   --accent-text: #C23508;
   --accent-bg: rgba(217, 56, 5, 0.09);
@@ -104,8 +104,8 @@ html[data-theme="swiss-mono"] {
   --spark-divider: #E4E4E7;
   --text: #09090B;
   --text-secondary: #18181B;
-  --text-muted: #52525B;
-  --text-dim: #71717A;
+  --text-muted: #3F3F46;
+  --text-dim: #52525B;
   --accent: #18181B;
   --accent-text: #09090B;
   --accent-bg: rgba(24, 24, 27, 0.08);
@@ -137,6 +137,8 @@ html,
 body {
   margin: 0;
   padding: 0;
+  max-width: 100%;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -282,7 +284,7 @@ html[data-density="dense"] .topbar {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 460px;
+  max-width: min(460px, 100%);
 }
 
 .topbar-actions {
@@ -580,6 +582,7 @@ html[data-density="dense"] .topbar {
   flex-direction: column;
   gap: 6px;
   position: relative;
+  min-width: 0;
 }
 
 .kpi-card:last-child {
@@ -680,6 +683,7 @@ html[data-density="dense"] .topbar {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: var(--panel-pad);
+  min-width: 0;
 }
 
 .panel-head {
@@ -877,6 +881,7 @@ html[data-density="dense"] .panel-head {
   border: none;
   border-right: 1px solid var(--border);
   padding: 12px 14px;
+  min-width: 0;
 }
 
 .mini-metric:last-child {
@@ -952,7 +957,7 @@ html[data-density="dense"] .mini-metric {
 
 .repo-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -1069,7 +1074,7 @@ html[data-density="dense"] .mini-metric {
   padding-top: 12px;
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -1372,7 +1377,7 @@ html[data-density="dense"] .mini-metric {
 
 .growth-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -1862,6 +1867,7 @@ html[data-density="dense"] .mini-metric {
   right: 18px;
   bottom: 18px;
   z-index: 1000;
+  max-width: calc(100vw - 36px);
   padding: 9px 14px;
   border-radius: var(--radius);
   background: var(--chrome);
@@ -1871,6 +1877,7 @@ html[data-density="dense"] .mini-metric {
   font-size: 12px;
   font-weight: 600;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }

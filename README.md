@@ -73,7 +73,7 @@ Give **Claude Code**, **Cursor**, **Antigravity**, **OpenCode / SAI**, **LM Stud
 
 - **Zero scraping tokens & zero runtime dependencies:** Pure Node.js JSON-RPC 2.0 over stdio (`0` external npm packages). Reads from your live `127.0.0.1:8791` cache when running, or runs in-process automatically when the web UI is closed.
 - **Strictly read-only (0 write/mutation tools):** No tool can post comments, edit drafts, modify config, or send email.
-- **Automatic OTP / 2FA & secret scrubbing:** Strips 4-to-8-digit verification codes, magic login/verification links, and any credential keys before returning JSON to the LLM (`OTP_LEAK_COUNT=0`).
+- **Automatic OTP / 2FA, URL & Token Scrubbing:** Default-deny URL allowlist + deep scrubber strips zero-width-split, HTML-entity-obfuscated, hyphenated, and prefixed OTP codes (`G-123456`, `123-456`), percent-encoded & Markdown-wrapped magic/reset links, standalone JWTs, Base64 tokens, and credential keys before returning JSON to the LLM (`OTP_LEAK_COUNT=0`).
 
 Drop this single block into your MCP client config (or copy standard `mcpServers`, OpenCode `"mcp"`, or `curl` from `[MCP]` / **Settings -> Local AI / MCP Quick-Connect** / `Ctrl+K`):
 
@@ -159,8 +159,8 @@ To give you the clearest signal possible, Pulse shows both release asset breakdo
 
 - **Loopback Only:** Binds strictly to `127.0.0.1` (never `0.0.0.0`).
 - **Zero Startup Phone-Home:** Makes zero outbound network requests until you configure a data source, and never pings `boobyte.com` for update checks, license checks, or usage analytics.
-- **DNS-Rebinding & CSRF Guards:** Rejects unexpected `Host` headers (`403`), enforces `X-Pulse-Request: 1` + `Content-Type: application/json` + `Origin` validation on all mutating routes (`403`/`415`), and caps JSON bodies at `32 KiB` (`413`).
-- **Strict CSP & Redirect Hygiene:** `script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'` (zero inline scripts or inline handlers). Upstream HTTP redirects across origins automatically strip `Authorization` and `Cookie` headers.
+- **DNS-Rebinding & CSRF Guards:** Rejects unexpected `Host` headers outside `127.0.0.1:<port>`, `localhost:<port>`, and `[::1]:<port>` (`403`), blocks `TRACE`/`TRACK` (`405`), enforces `Origin` (including `Origin: null` rejection), `Referer`, `Sec-Fetch-Site` (`same-origin`/`none` only), `X-Pulse-Request: 1`, and `Content-Type: application/json` on all mutating routes (`403`/`415`), blocks cross-site `GET /api/*` probes (`403`), and caps JSON bodies at `32 KiB` (`413`).
+- **Strict CSP, CORP & Redirect Hygiene:** `script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'` plus `Cross-Origin-Resource-Policy: same-origin` (zero inline scripts or inline handlers). Upstream HTTP redirects across origins automatically strip `Authorization` and `Cookie` headers.
 - **Credential Vault (`AES-256-GCM` + OS Key Protection):**
   - Stored locally under `%LOCALAPPDATA%\BooBytePulse` (Windows), `~/Library/Application Support/BooBytePulse` (macOS), or `~/.config/boobyte-pulse` (Linux).
   - On **Windows**, the 256-bit vault key in `.vault.key` is wrapped with **Windows DPAPI (`CurrentUser` scope)** and restricted to your user SID via `icacls.exe`. On **macOS and Linux**, `.vault.key` is written with `0600` owner-only permissions.
@@ -191,7 +191,7 @@ Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key w
 
 ## More Local-First Tools & Commercial License
 
-BooByte Pulse is part of BooByte Studio's zero-telemetry local-first suite alongside [ThreadDrift](https://boobyte.com/mcp) (AI drift/context-loss detector & MCP), [JOAT](https://boobyte.com/joat), [FireFly](https://boobyte.com/firefly), [Beam](https://boobyte.com/beam), and [Vox](https://boobyte.com/vox).
+BooByte Pulse is part of BooByte Studio's zero-telemetry local-first suite alongside [ThreadDrift](https://boobyte.com/mcp) (AI drift/context-loss detector & MCP), [JOAT](https://boobyte.com/joat), [FireFly](https://boobyte.com/firefly), [Beam](https://boobyte.com/beam), and [Vox](https://boobyte.com/vox). You can also browse desktop releases on our indie storefront at [boobyte.itch.io](https://boobyte.itch.io).
 
 Pulse is free forever under `AGPL-3.0-only` for personal and open-source local use. Teams, agencies, or supporters who want the **Pulse Commercial / Non-AGPL Rider**, watermark-free Live README SVG cards, and all BooByte Pro desktop apps can grab the unified **[$29.99 Founding Studio Pass](https://boobyte.com/pricing)**.
 
@@ -202,4 +202,4 @@ Pulse is free forever under `AGPL-3.0-only` for personal and open-source local u
 - **Code:** GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](./LICENSE).
 - **Trademarks:** `BooByte`, `BooByte Studio`, and `BooByte Pulse` are trademarks of BOOBYTE LLC and are not granted under the AGPL-3.0 copyright license. Modified forks or third-party hosted deployments must follow [TRADEMARK.md](./TRADEMARK.md) and AGPL-3.0 source disclosure terms.
 
-Built by [BooByte Studio](https://boobyte.com) | [boobyte.com/pulse](https://boobyte.com/pulse) | [CHANGELOG.md](./CHANGELOG.md)
+Built by [BooByte Studio](https://boobyte.com) | [boobyte.com/pulse](https://boobyte.com/pulse) | [boobyte.itch.io](https://boobyte.itch.io) | [CHANGELOG.md](./CHANGELOG.md)

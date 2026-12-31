@@ -152,7 +152,13 @@ async function main() {
   const store = args.dataDir ? createConfigStore(args.dataDir) : createConfigStore();
 
   if (args.mcp) {
-    startStdioMcpServer({ port: args.port, store, demoMode: args.demo });
+    const mcp = startStdioMcpServer({ port: args.port, store, demoMode: args.demo });
+    const shutdownMcp = () => {
+      mcp.stop();
+      process.exit(0);
+    };
+    process.once('SIGINT', shutdownMcp);
+    process.once('SIGTERM', shutdownMcp);
     return;
   }
 

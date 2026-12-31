@@ -24,7 +24,7 @@ import {
   parsePackagePrLive,
 } from '../src/growth-tracker.mjs';
 import { httpRequest } from '../src/http-client.mjs';
-import { MCP_TOOLS, createMcpDispatcher, sanitizeMcpPayload } from '../src/mcp-server.mjs';
+import { MCP_TOOLS, createMcpDispatcher, sanitizeMcpPayload, scrubSensitiveText } from '../src/mcp-server.mjs';
 import {
   DEFAULT_GITHUB_TIMEOUT_MS,
   collectSnapshot,
@@ -2944,4 +2944,267 @@ test('OTP prefix/spaced codes (123 456, G-123456, g-123938) and default-deny URL
   assert.equal(payload.snippet.includes('[REDACTED-URL]'), true);
   assert.equal(payload.safeRepo, 'https://github.com/BooByteStudio/Pulse');
   assert.equal(payload.allowlistedVerify, '[REDACTED-VERIFY-LINK]');
+});
+
+test('HN red-team localhost hardening: strict Host allowlist (incl. [::1]), Origin/Referer/Sec-Fetch-Site, TRACE 405, and CORP', async () => {
+  const dir = makeTempDir('boobyte-pulse-sec-');
+  const store = createConfigStore(dir);
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: true,
+    collectFn: async () => buildDemoSnapshot('1.1.1'),
+  });
+  const info = await app.listen();
+  const baseMut = {
+    Host: `127.0.0.1:${info.port}`,
+    'Content-Type': 'application/json',
+    'X-Pulse-Request': '1',
+  };
+
+  try {
+    // 1. DNS-rebinding & hostile Host variations must return HTTP 403 + Connection: close
+    for (const hostileHost of [
+      'evil.attacker.com',
+      `evil.attacker.com:${info.port}`,
+      `localhost.evil.com:${info.port}`,
+      `127.0.0.1.nip.io:${info.port}`,
+      `localhost.:${info.port}`,
+    ]) {
+      const r = await rawHttp({ port: info.port, reqPath: '/api/health', headers: { Host: hostileHost } });
+      assert.equal(r.status, 403, `Expected 403 for hostile Host=${hostileHost}`);
+      assert.equal(String(r.headers.connection || '').toLowerCase(), 'close');
+    }
+
+    // 2. Allowed loopback Host values: 127.0.0.1, localhost, and [::1]
+    for (const okHost of [`127.0.0.1:${info.port}`, `localhost:${info.port}`, `[::1]:${info.port}`]) {
+      const r = await rawHttp({ port: info.port, reqPath: '/api/health', headers: { Host: okHost } });
+      assert.equal(r.status, 200, `Expected 200 for allowed Host=${okHost}`);
+      assert.equal(r.headers['cross-origin-resource-policy'], 'same-origin');
+      assert.equal('access-control-allow-origin' in r.headers, false);
+      assert.match(String(r.headers['permissions-policy'] || ''), /camera=\(\)/);
+    }
+
+    // 3. IPv6 [::1] same-origin mutation passes
+    const ipv6Mut = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/mark-seen',
+      headers: {
+        Host: `[::1]:${info.port}`,
+        Origin: `http://[::1]:${info.port}`,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+        'X-Pulse-Request': '1',
+      },
+      body: '{}',
+    });
+    assert.equal(ipv6Mut.status, 200);
+
+    // 4. Origin: null (sandboxed iframe / file://) blocked on mutation
+    const nullOrigin = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/mark-seen',
+      headers: { ...baseMut, Origin: 'null' },
+      body: '{}',
+    });
+    assert.equal(nullOrigin.status, 403);
+
+    // 5. Foreign Referer blocked on mutation
+    const badReferer = await rawHttp({
+      port: info.port,
+      method: 'POST',
+      reqPath: '/api/mark-seen',
+      headers: { ...baseMut, Referer: 'https://evil.attacker.com/csrf.html' },
+      body: '{}',
+    });
+    assert.equal(badReferer.status, 403);
+
+    // 6. Sec-Fetch-Site cross-site and same-site blocked on mutation
+    for (const badSite of ['cross-site', 'same-site', 'bogus']) {
+      const r = await rawHttp({
+        port: info.port,
+        method: 'POST',
+        reqPath: '/api/mark-seen',
+        headers: { ...baseMut, 'Sec-Fetch-Site': badSite },
+        body: '{}',
+      });
+      assert.equal(r.status, 403, `Expected 403 for mutating Sec-Fetch-Site=${badSite}`);
+    }
+
+    // 7. Cross-site GET /api/* blocked (stops XS-Leaks), while same-origin and direct none pass
+    const xsRead = await rawHttp({
+      port: info.port,
+      reqPath: '/api/snapshot',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(xsRead.status, 403);
+
+    const xsOriginRead = await rawHttp({
+      port: info.port,
+      reqPath: '/api/inbox',
+      headers: { Host: `127.0.0.1:${info.port}`, Origin: 'https://evil.attacker.com' },
+    });
+    assert.equal(xsOriginRead.status, 403);
+
+    const okDirectRead = await rawHttp({
+      port: info.port,
+      reqPath: '/api/snapshot',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Sec-Fetch-Site': 'none' },
+    });
+    assert.equal(okDirectRead.status, 200);
+
+    // 8. TRACE method blocked with 405
+    const traceRes = await rawHttp({
+      port: info.port,
+      method: 'TRACE',
+      reqPath: '/api/health',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(traceRes.status, 405);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('deep scrubber hardening: percent-encoded redirects, HTML-entity links, Markdown wrappers, zero-width & hyphenated OTPs, and JWT/Base64 tokens', () => {
+  // 1. Zero-width-character-split & HTML-entity-split OTPs + hyphenated/box-spaced OTPs
+  assert.equal(
+    redactOtpCodes('Your verification code is 1\u200b2\u200b3\u200b4\u200b5\u200b6'),
+    'Your verification code is [REDACTED-OTP]'
+  );
+  assert.equal(
+    redactOtpCodes('Enter G\u200b-\u200b1\u200b2\u200b3\u200b4\u200b5\u200b6 now'),
+    'Enter [REDACTED-OTP] now'
+  );
+  assert.equal(
+    redactOtpCodes('verif\u200bication code: 1&#8203;2&#8203;3&#8203;4&#8203;5&#8203;6'),
+    'verification code: [REDACTED-OTP]'
+  );
+  assert.equal(
+    redactOtpCodes('Your login code is 123-456 (expires in 10m in 2026)'),
+    'Your login code is [REDACTED-OTP] (expires in 10m in 2026)'
+  );
+  assert.equal(
+    redactOtpCodes('Use code 1 2 3 4 5 6 or 12-34-56 for PR #520892'),
+    'Use code [REDACTED-OTP] or [REDACTED-OTP] for PR #520892'
+  );
+  assert.equal(
+    redactOtpCodes('Google code G-123-456'),
+    'Google code [REDACTED-OTP]'
+  );
+
+  // 2. Percent-encoded reset redirects (standalone AND nested open-redirect inside allowlisted host)
+  const pct1 = scrubSensitiveText('Reset via https%3A%2F%2Fauth.example.com%2Freset%3Ftoken%3DsecretReset999 now.');
+  assert.equal(pct1.includes('secretReset999'), false);
+  assert.equal(pct1.includes('auth.example.com'), false);
+  assert.equal(pct1.includes('[REDACTED-VERIFY-LINK]'), true);
+
+  const pctNested = scrubSensitiveText(
+    'Open https://github.com/redirect?next=https%3A%2F%2Fevil.example%2Fverify%3Fcode%3D847291'
+  );
+  assert.equal(pctNested.includes('847291'), false);
+  assert.equal(pctNested.includes('evil.example'), false);
+  assert.equal(pctNested.includes('[REDACTED-VERIFY-LINK]'), true);
+
+  // 3. HTML-entity-obfuscated links (decimal, hex, named, and double-encoded)
+  const ent1 = scrubSensitiveText('Click https&#58;&#47;&#47;evil.example&#47;reset&#63;token&#61;entSecret123');
+  assert.equal(ent1.includes('entSecret123'), false);
+  assert.equal(ent1.includes('evil.example'), false);
+  assert.equal(ent1.includes('[REDACTED-VERIFY-LINK]'), true);
+
+  const ent2 = scrubSensitiveText('Go to https&colon;&sol;&sol;tracker.example/c/opaque999 and https&amp;#58;//evil.test/confirm?code=555111');
+  assert.equal(ent2.includes('opaque999'), false);
+  assert.equal(ent2.includes('555111'), false);
+  assert.equal(ent2.includes('[REDACTED-URL]'), true);
+  assert.equal(ent2.includes('[REDACTED-VERIFY-LINK]'), true);
+
+  // 4. Markdown link wrappers (malicious stripped cleanly; safe allowlisted links incl. boobyte.itch.io preserved)
+  const md = scrubSensitiveText(
+    '[Verify Account](https://auth.example.com/magic?token=mdTok42) | [Reset](https%3A%2F%2Fevil.example%2Freset%3Fsig%3DmdSig99) | [Track](https://opaque.tracker.io/l/777) | [Pulse](https://github.com/BooByteStudio/Pulse) | [Itch](https://boobyte.itch.io)'
+  );
+  assert.equal(md.includes('mdTok42'), false);
+  assert.equal(md.includes('mdSig99'), false);
+  assert.equal(md.includes('opaque.tracker.io'), false);
+  assert.equal(md.includes('[REDACTED-VERIFY-LINK]'), true);
+  assert.equal(md.includes('[REDACTED-URL]'), true);
+  assert.equal(md.includes('[Pulse](https://github.com/BooByteStudio/Pulse)'), true);
+  assert.equal(md.includes('[Itch](https://boobyte.itch.io)'), true);
+
+  // 5. Standalone JWTs, query-param tokens, padded Base64 tokens, and provider secrets
+  const fakeJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
+  const fakeB64 = 'U2VjcmV0VG9rZW5QYXlsb2FkMTIzNDU2Nzg5MA==';
+  const tokText = scrubSensitiveText(
+    `jwt=${fakeJwt} standalone ${fakeJwt} b64 ${fakeB64} ?session=AbCdEf1234567890GhIjKlMnOpQr aws AKIAIOSFODNN7EXAMPLE`
+  );
+  assert.equal(tokText.includes('dozjgNryP4J3jVmNHl0w5N'), false);
+  assert.equal(tokText.includes('U2VjcmV0VG9rZW5QYXlsb2Fk'), false);
+  assert.equal(tokText.includes('AbCdEf1234567890GhIjKlMnOpQr'), false);
+  assert.equal(tokText.includes('AKIAIOSFODNN7EXAMPLE'), false);
+  assert.equal(tokText.includes('[REDACTED-SECRET]'), true);
+});
+
+test('MCP stdio emits zero non-JSON-RPC bytes on startup, parse errors, -32602 validation errors, and clean shutdown', async () => {
+  const dir = makeTempDir('boobyte-pulse-mcp-purity-');
+  const binPath = path.join(REPO_ROOT, 'bin', 'boobyte-pulse.mjs');
+  try {
+    const child = spawn(process.execPath, [binPath, '--mcp', '--demo', '--data-dir', dir], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let stdoutBuf = '';
+    child.stdout.on('data', (d) => { stdoutBuf += d.toString('utf8'); });
+
+    // Confirm 0 startup bytes on stdout before sending any request
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(stdoutBuf.length, 0, `Expected 0 startup stdout bytes, got: ${JSON.stringify(stdoutBuf)}`);
+
+    const linesToSend = [
+      '{malformed-json',
+      JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'unknown/method' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'pulse_get_inbox', arguments: { limit: 'bad' } } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 12, method: 'ping' }),
+    ];
+    child.stdin.end(linesToSend.join('\n') + '\n');
+
+    const exitCode = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error('MCP purity child timed out'));
+      }, 8000);
+      child.on('error', (err) => { clearTimeout(timer); reject(err); });
+      child.on('close', (code) => { clearTimeout(timer); resolve(code); });
+    });
+
+    assert.equal(exitCode, 0);
+    const outLines = stdoutBuf.trim().split(/\r?\n/).filter(Boolean);
+    assert.equal(outLines.length, 4);
+    const msgs = outLines.map((l) => JSON.parse(l));
+    assert.equal(msgs[0].error.code, -32700);
+    assert.equal(msgs[1].error.code, -32601);
+    assert.equal(msgs[2].error.code, -32602);
+    assert.deepEqual(msgs[3].result, {});
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('zero-friction UX: responsive overflow guards, WCAG light contrast, boobyte.itch.io storefront links, and SECURITY.md parity', () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+  const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+  const sec = fs.readFileSync(path.join(REPO_ROOT, 'SECURITY.md'), 'utf8');
+
+  assert.equal(css.includes('overflow-x: clip;'), true);
+  assert.equal(css.includes('minmax(min(340px, 100%), 1fr)'), true);
+  assert.equal(css.includes('minmax(min(310px, 100%), 1fr)'), true);
+  assert.equal(css.includes('--text-dim: #52525B;'), true);
+  assert.equal(html.includes('https://boobyte.itch.io'), true);
+  assert.equal(readme.includes('https://boobyte.itch.io'), true);
+  assert.equal(sec.includes('[::1]:<port>'), true);
+  assert.equal(sec.includes('Sec-Fetch-Site'), true);
+  assert.equal(sec.includes('Cross-Origin-Resource-Policy: same-origin'), true);
+  assert.equal(sec.includes('OTP_LEAK_COUNT=0'), true);
 });

@@ -6,7 +6,7 @@ import { createConfigStore } from './config-store.mjs';
 import { buildDemoSnapshot } from './demo-data.mjs';
 import { buildDemoDrafts, createDraftStore } from './drafts.mjs';
 import { buildDemoGrowthTracker, createGrowthTrackerStore } from './growth-tracker.mjs';
-import { redactOtpCodes } from './providers/gmail.mjs';
+import { decodeCommonHtmlEntities, redactOtpCodes, stripInvisibleChars } from './providers/gmail.mjs';
 import { PULSE_VERSION, buildRuntimeTelemetry, collectSnapshot } from './pulse-engine.mjs';
 
 export const MCP_SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -117,18 +117,47 @@ const FORBIDDEN_SECRET_KEY_RE =
   /^(?:access_?token|refresh_?token|client_?secret|api_?key|authorization|cookie|set-cookie|password|passwd|private_?key|vault_?key|credentials|secrets|GITHUB_TOKEN|YOUTUBE_DATA_API_KEY|GOOGLE_OAUTH_CLIENT_SECRET|YOUTUBE_OAUTH_REFRESH_TOKEN|GMAIL_OAUTH_REFRESH_TOKEN|GMAIL_OAUTH_ACCESS_TOKEN|META_PAGE_ACCESS_TOKEN|TIKTOK_CLIENT_SECRET|TIKTOK_REFRESH_TOKEN|X_CLIENT_SECRET|X_OAUTH2_REFRESH_TOKEN|X_OAUTH2_ACCESS_TOKEN)$/i;
 
 const SECRET_VALUE_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /\bgh[pousr]_[A-Za-z0-9_]{16,}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{16,}\b/g,
   /\bEAA[A-Za-z0-9]{24,}\b/g,
   /\bAIza[A-Za-z0-9_-]{24,}\b/g,
-  /\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
+  /\bwhsec_[A-Za-z0-9]{16,}\b/g,
+  /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\bnpm_[A-Za-z0-9]{20,}\b/g,
+  /\bre_[A-Za-z0-9_]{16,}\b/g,
   /\bya29\.[A-Za-z0-9._-]{20,}\b/g,
+  /\b1\/\/0[A-Za-z0-9_-]{20,}\b/g,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}\b/gi,
+  // Standalone JWT (header.payload.signature) even outside Authorization: Bearer
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
 ];
 
-const VERIFY_LINK_RE =
-  /https?:\/\/[^\s"'<>]*(?:\/(?:verify|confirm|magic|login|signin|sign-in|auth|reset|activate|otp|one-time|challenge|sso|passwordless)\b|[?&](?:token|code|otp|passcode|sig|signature|key|secret|auth|verify|confirm|magic)=)[^\s"'<>]*/gi;
+const QUERY_PARAM_SECRET_RE =
+  /([?&;,\s](?:token|jwt|auth|secret|key|sig|signature|session|sid|code|otp|passcode|access_token|id_token|refresh_token|state|nonce|payload|upn|ticket|reset)=)((?:[A-Za-z0-9+/_-]|%[0-9A-Fa-f]{2}){16,}={0,2})/gi;
 
+const CONTEXT_TOKEN_RE =
+  /(\b(?:token|jwt|secret|auth|api_?key|signature|session|cookie|reset_?token|magic_?token|passcode)\s*[:=]\s*)(?:(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*\d)[A-Za-z0-9+/_-]{20,}={0,2}|[A-Za-z0-9+/]{20,}={1,2})/gi;
+
+const PADDED_BASE64_TOKEN_RE =
+  /(?<![A-Za-z0-9+/_-])(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{24,}={1,2}(?![A-Za-z0-9+/=])/g;
+
+const SENSITIVE_URL_PATH_RE =
+  /\/(?:verify|confirm|magic|login|signin|sign-in|auth|reset|activate|otp|one-time|challenge|sso|passwordless|oauth|callback)\b/i;
+
+const SENSITIVE_URL_PARAM_RE =
+  /[?&](?:token|code|otp|passcode|sig|signature|key|secret|auth|verify|confirm|magic|jwt|session|sid|access_token|id_token|refresh_token|state|nonce|ticket|reset|redirect|next|url|continue|return_to)=/i;
+
+const EMBEDDED_URL_RE = /https?:\/\//i;
+const JWT_IN_TEXT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
+
+const MARKDOWN_LINK_RE =
+  /\[([^\]\r\n]{1,160})\]\(\s*<?((?:https?:\/\/|https?%3a%2f%2f)[^)\s>]+)>?(?:\s+"[^"\r\n]*")?\s*\)/gi;
+
+const PERCENT_ENCODED_URL_RE = /https?%3a%2f%2f[^\s"'<>)\]]+/gi;
 const ANY_URL_RE = /https?:\/\/[^\s"'<>)\]]+/gi;
 
 // Default-deny URL allowlist for MCP outputs: opaque tracking/redirect links (e.g., SendGrid/Mailgun click trackers)
@@ -157,6 +186,8 @@ export const DEFAULT_ALLOWED_URL_HOSTS = Object.freeze([
   'boobyte.com',
   'www.boobyte.com',
   'vibehub.boobyte.com',
+  'boobyte.itch.io',
+  'itch.io',
   'dev.to',
   'boobyte.hashnode.dev',
   'alternativeto.net',
@@ -164,34 +195,116 @@ export const DEFAULT_ALLOWED_URL_HOSTS = Object.freeze([
   'www.saashub.com',
 ]);
 
-function isAllowedPublicUrl(rawUrl, allowedSet) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    if (parsed.username || parsed.password) return false;
-    const host = parsed.hostname.toLowerCase();
-    return allowedSet.has(host);
-  } catch {
-    return false;
+function safeDecodeUri(raw, passes = 2) {
+  let out = String(raw || '');
+  for (let i = 0; i < passes; i += 1) {
+    if (!out.includes('%')) break;
+    try {
+      const next = decodeURIComponent(out);
+      if (next === out) break;
+      out = next;
+    } catch {
+      // Partial decode for malformed percent sequences
+      const next = out.replace(/%([0-9a-f]{2})/gi, (m, hex) => {
+        const code = Number.parseInt(hex, 16);
+        return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : m;
+      });
+      if (next === out) break;
+      out = next;
+    }
   }
+  return out;
+}
+
+function classifyUrl(rawUrl, allowedSet) {
+  const isPercentEncoded = /^https?%3a%2f%2f/i.test(rawUrl);
+  const candidate = isPercentEncoded ? safeDecodeUri(rawUrl, 2) : rawUrl;
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    const decoded = safeDecodeUri(candidate, 2);
+    if (SENSITIVE_URL_PATH_RE.test(decoded) || SENSITIVE_URL_PARAM_RE.test(decoded) || JWT_IN_TEXT_RE.test(decoded)) {
+      return 'verify';
+    }
+    return 'blocked';
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return 'blocked';
+  if (parsed.username || parsed.password) return 'verify';
+
+  const decodedSuffix = safeDecodeUri(`${parsed.pathname}${parsed.search}${parsed.hash}`, 2);
+  if (
+    SENSITIVE_URL_PATH_RE.test(decodedSuffix) ||
+    SENSITIVE_URL_PARAM_RE.test(decodedSuffix) ||
+    EMBEDDED_URL_RE.test(decodedSuffix) ||
+    JWT_IN_TEXT_RE.test(decodedSuffix)
+  ) {
+    return 'verify';
+  }
+
+  // Reject any query parameter carrying a high-entropy base64/token value even on an allowlisted host
+  for (const [, val] of parsed.searchParams.entries()) {
+    const decodedVal = safeDecodeUri(val, 2);
+    if (
+      EMBEDDED_URL_RE.test(decodedVal) ||
+      JWT_IN_TEXT_RE.test(decodedVal) ||
+      (/^[A-Za-z0-9+/_-]{32,}={0,2}$/.test(decodedVal) && /[A-Z]/.test(decodedVal) && /[a-z]/.test(decodedVal) && /\d/.test(decodedVal))
+    ) {
+      return 'verify';
+    }
+  }
+
+  // Bare percent-encoded URLs are never kept verbatim in MCP output
+  if (isPercentEncoded) return 'blocked';
+
+  const host = parsed.hostname.toLowerCase();
+  return allowedSet.has(host) ? 'allowed' : 'blocked';
 }
 
 export function scrubSensitiveText(text, contextHint = '', { allowedUrlHosts = DEFAULT_ALLOWED_URL_HOSTS } = {}) {
   if (typeof text !== 'string' || !text) return text;
-  let out = redactOtpCodes(text, contextHint);
-  out = out.replace(VERIFY_LINK_RE, '[REDACTED-VERIFY-LINK]');
+  // 1. Decode obfuscated HTML entities and strip invisible/zero-width characters first
+  let out = stripInvisibleChars(decodeCommonHtmlEntities(text, 2));
+  const cleanHint = stripInvisibleChars(decodeCommonHtmlEntities(String(contextHint || ''), 2));
+
   const allowedSet = new Set(
     (Array.isArray(allowedUrlHosts) ? allowedUrlHosts : DEFAULT_ALLOWED_URL_HOSTS).map((h) => String(h || '').toLowerCase())
   );
+
+  // 2. Scrub Markdown link wrappers ([Verify](https://...) / [Reset](https%3A%2F%2F...)) BEFORE OTP brackets can split URLs
+  out = out.replace(MARKDOWN_LINK_RE, (full, _label, rawTarget) => {
+    const verdict = classifyUrl(rawTarget, allowedSet);
+    if (verdict === 'allowed') return full;
+    return verdict === 'verify' ? '[REDACTED-VERIFY-LINK]' : '[REDACTED-URL]';
+  });
+
+  // 3. Scrub bare percent-encoded / URL-encoded links (https%3A%2F%2F...)
+  out = out.replace(PERCENT_ENCODED_URL_RE, (match) => {
+    const trailingPunct = match.match(/[.,;:!?]+$/)?.[0] || '';
+    const candidate = trailingPunct ? match.slice(0, -trailingPunct.length) : match;
+    const verdict = classifyUrl(candidate, allowedSet);
+    return `${verdict === 'verify' ? '[REDACTED-VERIFY-LINK]' : '[REDACTED-URL]'}${trailingPunct}`;
+  });
+
+  // 4. Scrub all standard URLs (default-deny allowlist + deep decoded redirect/verify/JWT checks)
   out = out.replace(ANY_URL_RE, (match) => {
     const trailingPunct = match.match(/[.,;:!?]+$/)?.[0] || '';
     const candidate = trailingPunct ? match.slice(0, -trailingPunct.length) : match;
-    if (isAllowedPublicUrl(candidate, allowedSet)) return match;
-    return `[REDACTED-URL]${trailingPunct}`;
+    const verdict = classifyUrl(candidate, allowedSet);
+    if (verdict === 'allowed') return match;
+    return `${verdict === 'verify' ? '[REDACTED-VERIFY-LINK]' : '[REDACTED-URL]'}${trailingPunct}`;
   });
+
+  // 5. Redact OTPs (including zero-width-split, hyphenated, spaced, and prefixed G-123456 variants)
+  out = redactOtpCodes(out, cleanHint);
+
+  // 6. Scrub provider secrets, standalone JWTs, query-param tokens, and base64 token blobs
   for (const re of SECRET_VALUE_PATTERNS) {
     out = out.replace(re, '[REDACTED-SECRET]');
   }
+  out = out.replace(QUERY_PARAM_SECRET_RE, '$1[REDACTED-SECRET]');
+  out = out.replace(CONTEXT_TOKEN_RE, '$1[REDACTED-SECRET]');
+  out = out.replace(PADDED_BASE64_TOKEN_RE, '[REDACTED-SECRET]');
   return out;
 }
 
@@ -549,15 +662,41 @@ export function startStdioMcpServer({
   let buffer = Buffer.alloc(0);
   let usesContentLength = false;
   let queue = Promise.resolve();
+  let stopped = false;
+
+  // Stdio purity guard: when serving on process.stdout, route any accidental console.* calls to stderr
+  let savedConsole = null;
+  if (output === process.stdout) {
+    const routeToStderr = (...args) => {
+      try {
+        const line = args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
+        errorOutput.write(`${line}\n`);
+      } catch { /* ignore */ }
+    };
+    savedConsole = {
+      log: console.log,
+      info: console.info,
+      warn: console.warn,
+      debug: console.debug,
+    };
+    console.log = routeToStderr;
+    console.info = routeToStderr;
+    console.warn = routeToStderr;
+    console.debug = routeToStderr;
+  }
 
   function writeMessage(responseObj) {
-    if (!responseObj) return;
+    if (!responseObj || stopped) return;
     const body = JSON.stringify(responseObj);
-    if (usesContentLength) {
-      const byteLen = Buffer.byteLength(body, 'utf8');
-      output.write(`Content-Length: ${byteLen}\r\n\r\n${body}`);
-    } else {
-      output.write(`${body}\n`);
+    try {
+      if (usesContentLength) {
+        const byteLen = Buffer.byteLength(body, 'utf8');
+        output.write(`Content-Length: ${byteLen}\r\n\r\n${body}`);
+      } else {
+        output.write(`${body}\n`);
+      }
+    } catch {
+      // Ignore broken-pipe / closed stdout on shutdown
     }
   }
 
@@ -647,14 +786,35 @@ export function startStdioMcpServer({
     }
   };
 
+  const onInputError = (err) => {
+    try {
+      errorOutput.write(`boobyte-pulse mcp stdin error: ${err?.message || err}\n`);
+    } catch { /* ignore */ }
+  };
+  const onOutputError = () => {
+    // Gracefully absorb EPIPE if the MCP client closes the pipe on shutdown
+  };
+
   input.on('data', onData);
   input.on('end', onEnd);
+  input.on('error', onInputError);
+  if (typeof output.on === 'function') output.on('error', onOutputError);
 
   return {
     dispatcher,
     stop: () => {
+      stopped = true;
       input.off('data', onData);
       input.off('end', onEnd);
+      input.off('error', onInputError);
+      if (typeof output.off === 'function') output.off('error', onOutputError);
+      if (savedConsole) {
+        console.log = savedConsole.log;
+        console.info = savedConsole.info;
+        console.warn = savedConsole.warn;
+        console.debug = savedConsole.debug;
+        savedConsole = null;
+      }
     },
     whenIdle: () => queue,
   };

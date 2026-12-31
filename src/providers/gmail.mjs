@@ -61,21 +61,75 @@ export const PINNED_PRIORITY_GMAIL_QUERY = [
 
 // 1:1 parity with BOOBYTE-SUPPORT-TEMPLATES.md Section 1 (P0 -> P1 CI/Security -> NOISE OTP/Publish/Bots -> P1 -> P2 -> NOISE default).
 export const OTP_CONTEXT_RE =
-  /\b(?:verification\s+code|verify\s+code|otp|one-?time(?:\s+(?:pass)?code|\s+password)?|passcode|security\s+code|login\s+code|sign-?in\s+code|confirmation\s+code|2fa\s+code|two-?factor\s+code|auth(?:entication)?\s+code)\b/i;
+  /\b(?:(?:verification|verify|security|login|sign-?in|signin|confirmation|2fa|two-?factor|mfa|auth(?:entication)?|reset|recovery|access|pin)\s+code|otp|one-?time(?:\s+(?:pass)?code|\s+password)?|passcode|(?:your|use|enter)\s+(?:(?:\d-?digit|temporary|secret|single-?use)\s+)?code)\b/i;
+
+const INVISIBLE_CHAR_RE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
+const NAMED_HTML_ENTITIES = Object.freeze({
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  colon: ':',
+  sol: '/',
+  quest: '?',
+  equals: '=',
+  num: '#',
+  nbsp: ' ',
+  zwj: '\u200D',
+  zwnj: '\u200C',
+});
+
+export function decodeCommonHtmlEntities(str, passes = 2) {
+  let out = String(str || '');
+  if (!out || !out.includes('&')) return out;
+  for (let i = 0; i < passes; i += 1) {
+    const next = out
+      .replace(/&#x([0-9a-f]{1,6});/gi, (m, hex) => {
+        const cp = Number.parseInt(hex, 16);
+        if (!Number.isFinite(cp) || cp < 0x09 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return m;
+        return String.fromCodePoint(cp);
+      })
+      .replace(/&#(\d{1,7});/g, (m, dec) => {
+        const cp = Number.parseInt(dec, 10);
+        if (!Number.isFinite(cp) || cp < 0x09 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return m;
+        return String.fromCodePoint(cp);
+      })
+      .replace(/&([a-z]{2,8});/gi, (m, name) => {
+        const hit = NAMED_HTML_ENTITIES[name.toLowerCase()];
+        return hit !== undefined ? hit : m;
+      });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+export function stripInvisibleChars(str) {
+  return String(str || '').replace(INVISIBLE_CHAR_RE, '');
+}
 
 export function redactOtpCodes(text, extraContext = '') {
   const raw = String(text || '');
   if (!raw) return '';
-  // Always redact explicit Google-style G-123456 / g-123938 / G 123456 2FA tokens even if snippet cuts off surrounding text
-  let out = raw.replace(/\bG[-\s]\d{6}\b/gi, '[REDACTED-OTP]');
-  const combined = `${raw}\n${String(extraContext || '')}`;
+  // Normalize HTML-entity-encoded and zero-width-split characters (e.g. 1\u200b2\u200b3\u200b4\u200b5\u200b6 or 1&#8203;2...)
+  let out = stripInvisibleChars(decodeCommonHtmlEntities(raw));
+  const normExtra = stripInvisibleChars(decodeCommonHtmlEntities(String(extraContext || '')));
+  // Always redact explicit Google-style G-123456 / g-123938 / G 123456 / G-123-456 2FA tokens even if snippet cuts off surrounding text
+  out = out.replace(/\bG[-\s]\d{3}[-\s]?\d{3}\b/gi, '[REDACTED-OTP]');
+  const combined = `${out}\n${normExtra}`;
   if (!OTP_CONTEXT_RE.test(combined)) return out;
-  // Redact hyphen-prefixed codes (G-123456, g-123938, A-482910, OTP-9381) and spaced/hyphenated codes (123 456, 12 34 56, 123-456)
+  // Redact hyphen-prefixed codes (G-123456, g-123938, A-482910, OTP-9381, SMS-123-456)
   out = out.replace(/\b[A-Za-z]{1,4}-(?:\d{3}[-\s]\d{3}|\d{4,8})\b/g, '[REDACTED-OTP]');
-  out = out.replace(/(?<![#\w-])(?:\d{2}\s+\d{2}\s+\d{2}|\d{3}[-\s]\d{3}|\d{4,8})(?!\w)/g, (match) => {
-    if (/^(?:19\d{2}|20\d{2})$/.test(match)) return match;
-    return '[REDACTED-OTP]';
-  });
+  // Redact digit-per-box (1 2 3 4 5 6, 1-2-3-4-5-6), paired (12 34 56, 12-34-56), 4+4 (1234-5678), 3+3 (123-456, 123 456), and plain 4-8 digit OTPs
+  out = out.replace(
+    /(?<![#\w-])(?:\d(?:[\s-]\d){5}|\d{2}[-\s]\d{2}[-\s]\d{2}|\d{4}[-\s]\d{4}|\d{3}[-\s]\d{3}|\d{4,8})(?!\w)/g,
+    (match) => {
+      if (/^(?:19\d{2}|20\d{2})$/.test(match)) return match;
+      return '[REDACTED-OTP]';
+    }
+  );
   return out;
 }
 
@@ -187,13 +241,7 @@ let cachedGmailToken = { token: '', expiresAt: 0, keyHash: '' };
 let refreshInFlight = null;
 
 function decodeHtmlEntities(str) {
-  return String(str || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'");
+  return decodeCommonHtmlEntities(str, 2);
 }
 
 export function detectGmailFolder(labelIds = []) {
