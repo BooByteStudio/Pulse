@@ -129,10 +129,66 @@ const SECRET_VALUE_PATTERNS = [
 const VERIFY_LINK_RE =
   /https?:\/\/[^\s"'<>]*(?:\/(?:verify|confirm|magic|login|signin|sign-in|auth|reset|activate|otp|one-time|challenge|sso|passwordless)\b|[?&](?:token|code|otp|passcode|sig|signature|key|secret|auth|verify|confirm|magic)=)[^\s"'<>]*/gi;
 
-export function scrubSensitiveText(text, contextHint = '') {
+const ANY_URL_RE = /https?:\/\/[^\s"'<>)\]]+/gi;
+
+// Default-deny URL allowlist for MCP outputs: opaque tracking/redirect links (e.g., SendGrid/Mailgun click trackers)
+// are stripped to [REDACTED-URL] even when they do not contain obvious /verify or /reset path tokens.
+export const DEFAULT_ALLOWED_URL_HOSTS = Object.freeze([
+  'github.com',
+  'www.github.com',
+  'youtube.com',
+  'www.youtube.com',
+  'youtu.be',
+  'x.com',
+  'www.x.com',
+  'instagram.com',
+  'www.instagram.com',
+  'facebook.com',
+  'www.facebook.com',
+  'tiktok.com',
+  'www.tiktok.com',
+  'npmjs.com',
+  'www.npmjs.com',
+  'pypi.org',
+  'hub.docker.com',
+  'glama.ai',
+  'producthunt.com',
+  'www.producthunt.com',
+  'boobyte.com',
+  'www.boobyte.com',
+  'vibehub.boobyte.com',
+  'dev.to',
+  'boobyte.hashnode.dev',
+  'alternativeto.net',
+  'saashub.com',
+  'www.saashub.com',
+]);
+
+function isAllowedPublicUrl(rawUrl, allowedSet) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    return allowedSet.has(host);
+  } catch {
+    return false;
+  }
+}
+
+export function scrubSensitiveText(text, contextHint = '', { allowedUrlHosts = DEFAULT_ALLOWED_URL_HOSTS } = {}) {
   if (typeof text !== 'string' || !text) return text;
   let out = redactOtpCodes(text, contextHint);
   out = out.replace(VERIFY_LINK_RE, '[REDACTED-VERIFY-LINK]');
+  const allowedSet = new Set(
+    (Array.isArray(allowedUrlHosts) ? allowedUrlHosts : DEFAULT_ALLOWED_URL_HOSTS).map((h) => String(h || '').toLowerCase())
+  );
+  out = out.replace(ANY_URL_RE, (match) => {
+    const trailingPunct = match.match(/[.,;:!?]+$/)?.[0] || '';
+    const candidate = trailingPunct ? match.slice(0, -trailingPunct.length) : match;
+    if (isAllowedPublicUrl(candidate, allowedSet)) return match;
+    return `[REDACTED-URL]${trailingPunct}`;
+  });
   for (const re of SECRET_VALUE_PATTERNS) {
     out = out.replace(re, '[REDACTED-SECRET]');
   }

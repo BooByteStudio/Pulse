@@ -66,12 +66,17 @@ export const OTP_CONTEXT_RE =
 export function redactOtpCodes(text, extraContext = '') {
   const raw = String(text || '');
   if (!raw) return '';
+  // Always redact explicit Google-style G-123456 / G 123456 2FA tokens even if snippet cuts off surrounding text
+  let out = raw.replace(/\bG[-\s]\d{6}\b/g, '[REDACTED-OTP]');
   const combined = `${raw}\n${String(extraContext || '')}`;
-  if (!OTP_CONTEXT_RE.test(combined)) return raw;
-  return raw.replace(/(?<![#\w-])(?:\d{3}[-\s]\d{3}|\d{4,8})(?!\w)/g, (match) => {
+  if (!OTP_CONTEXT_RE.test(combined)) return out;
+  // Redact hyphen-prefixed codes (G-123456, A-482910, OTP-9381) and spaced/hyphenated codes (123 456, 12 34 56, 123-456)
+  out = out.replace(/\b[A-Z]{1,4}-(?:\d{3}[-\s]\d{3}|\d{4,8})\b/g, '[REDACTED-OTP]');
+  out = out.replace(/(?<![#\w-])(?:\d{2}\s+\d{2}\s+\d{2}|\d{3}[-\s]\d{3}|\d{4,8})(?!\w)/g, (match) => {
     if (/^(?:19\d{2}|20\d{2})$/.test(match)) return match;
     return '[REDACTED-OTP]';
   });
+  return out;
 }
 
 const P0_ESCALATION_OVERRIDE_RE =

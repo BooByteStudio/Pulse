@@ -2912,3 +2912,26 @@ test('gmail classifier demotes Product Hunt vote-ring spam, cold scrapers, and M
   });
   assert.equal(realCustomer.priority, 'P2');
 });
+
+test('OTP prefix/spaced codes (123 456, G-123456) and default-deny URL allowlist strip opaque tracking redirects', () => {
+  // Prefixed & spaced OTP variants (including G-123456 even without surrounding OTP context)
+  assert.equal(redactOtpCodes('Your code is 123 456', 'verification code'), 'Your code is [REDACTED-OTP]');
+  assert.equal(redactOtpCodes('G-123456 is your Google verification code'), '[REDACTED-OTP] is your Google verification code');
+  assert.equal(redactOtpCodes('Snippet truncated: G-654321'), 'Snippet truncated: [REDACTED-OTP]');
+  assert.equal(redactOtpCodes('Enter OTP-9381 to continue', 'one-time passcode'), 'Enter [REDACTED-OTP] to continue');
+  assert.equal(redactOtpCodes('Code: 12 34 56', 'login code'), 'Code: [REDACTED-OTP]');
+
+  // Default-deny URL allowlist: opaque tracking redirect URLs without /verify or /reset tokens are stripped
+  const payload = sanitizeMcpPayload({
+    subject: 'Your sign-in link',
+    snippet: 'Click https://u12345.ct.sendgrid.net/ls/click?upn=OpaqueTokenPayload999 or https://email.mg.vendor.io/c/eJx8821 to continue.',
+    safeRepo: 'https://github.com/BooByteStudio/Pulse',
+    allowlistedVerify: 'https://github.com/login/verify?code=999888',
+  });
+  assert.equal(payload.snippet.includes('sendgrid.net'), false);
+  assert.equal(payload.snippet.includes('vendor.io'), false);
+  assert.equal(payload.snippet.includes('OpaqueTokenPayload999'), false);
+  assert.equal(payload.snippet.includes('[REDACTED-URL]'), true);
+  assert.equal(payload.safeRepo, 'https://github.com/BooByteStudio/Pulse');
+  assert.equal(payload.allowlistedVerify, '[REDACTED-VERIFY-LINK]');
+});
