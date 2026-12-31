@@ -161,11 +161,11 @@ const NOISE_RULES = [
   { tag: 'Automated Bot', re: /(?:microsoft-github-policy-service\[bot\]|\bmsftbot\b|noreply@github\.com(?=.*automated))/i },
   {
     tag: 'PH Vote-Ring / Launch Spam',
-    re: /(?:@upvote\.site|upvote\.site|@launchpact\.io|launchpact\.io|ranking\s+momentum\s+on\s+product\s+hunt|founders?\s+could\s+upvote|upvote\s+network|buy\s+upvotes?|paid\s+upvotes?|upvote\s+exchange|mutual\s+upvote|boost\s+your\s+product\s+hunt|guaranteed\s+top\s+\d+\s+on\s+product\s+hunt|product\s+hunt\s+(?:launch\s+boost|ranking\s+service|hunter\s+package))/i,
+    re: /(?:@upvote\.site|upvote\.site|@launchpact\.io|launchpact\.io|@peerpushhq\.com|peerpushhq\.com|\bpeerpush\b|ranking\s+momentum\s+on\s+product\s+hunt|founders?\s+could\s+upvote|upvote\s+network|buy\s+upvotes?|paid\s+upvotes?|upvote\s+exchange|mutual\s+upvote|just\s+upvoted\s+your\s+launch|upvoted\s+your\s+launch|boost\s+your\s+product\s+hunt|guaranteed\s+top\s+\d+\s+on\s+product\s+hunt|product\s+hunt\s+(?:launch\s+boost|ranking\s+service|hunter\s+package))/i,
   },
   {
     tag: 'Cold Pitch / Spam',
-    re: /(?:guest\s+post|backlink\s+exchange|seo\s+agency|link\s+building|rank\s+#1\s+on\s+google|crypto\s+airdrop|guaranteed\s+traffic|boost\s+your\s+domain\s+authority|search\s+intents?\s+around|\bright\s+person\s*\?|quick\s+question\s+about\s+your\s+launch|saw\s+your\s+launch\s+on\s+product\s+hunt(?=.*(?:book\s+a\s+call|calendar|growth|seo|promote|boost|agency|sponsors?|collab)))/i,
+    re: /(?:guest\s+post|backlink\s+exchange|seo\s+agency|link\s+building|rank\s+#1\s+on\s+google|crypto\s+airdrop|guaranteed\s+traffic|boost\s+your\s+domain\s+authority|search\s+intents?\s+around|\bright\s+person\s*\?|explained\s+in\s+\d+\s+seconds|explainer\s+video|quick\s+question\s+about\s+your\s+launch|(?:saw\s+your\s+launch|congrats\s+on\s+(?:the|your)\s+(?:product\s+hunt\s+)?launch|saw\s+you\s+launched\s+on\s+product\s+hunt)(?=.*(?:book\s+a\s+call|calendar|growth|seo|promote|boost|agency|sponsors?|collab|video|demo)))/i,
   },
 ];
 

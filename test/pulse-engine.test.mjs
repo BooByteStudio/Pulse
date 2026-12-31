@@ -2848,6 +2848,33 @@ test('gmail classifier demotes Product Hunt vote-ring spam, cold scrapers, and M
   });
   assert.equal(coldSeo.priority, 'NOISE');
 
+  const phPitch1 = classifySupportEmail({
+    from: 'Ivan from PeerPush <ip@peerpushhq.com>',
+    to: 'support@boobyte.com',
+    subject: 'BooByte Pulse and PeerPush',
+    snippet: 'List your launch on PeerPush',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(phPitch1.priority, 'NOISE');
+
+  const phPitch2 = classifySupportEmail({
+    from: 'David from KrispiTech <david@krispitech.com>',
+    to: 'support@boobyte.com',
+    subject: 'Just upvoted your launch - BooByte Pulse',
+    snippet: 'Loved your Product Hunt launch, want to book a call?',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(phPitch2.priority, 'NOISE');
+
+  const phPitch3 = classifySupportEmail({
+    from: 'Nadeem Shaikh <nadeem@superemployee.co>',
+    to: 'support@boobyte.com',
+    subject: 'BooByte Pulse, explained in 30 seconds',
+    snippet: 'We make explainer videos for Product Hunt launches',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(phPitch3.priority, 'NOISE');
+
   const mercuryPromo = classifySupportEmail({
     from: 'The Mercury Team <no-reply@mercury.com>',
     to: 'support@boobyte.com',
