@@ -2809,3 +2809,79 @@ test('repository hygiene and anti-slop guard: zero em/en dashes, zero secrets, z
   walk(REPO_ROOT);
   assert.deepEqual(offenders, []);
 });
+
+test('gmail classifier demotes Product Hunt vote-ring spam, cold scrapers, and Mercury promos to NOISE while keeping real banking and customer emails prioritized', () => {
+  const voteRing1 = classifySupportEmail({
+    from: 'Upvote Network <hello@upvote.site>',
+    to: 'support@boobyte.com',
+    subject: 'BooByte Pulse ranking momentum on Product Hunt',
+    snippet: 'We can boost your Product Hunt launch today',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(voteRing1.priority, 'NOISE');
+  assert.equal(voteRing1.category, 'PH Vote-Ring / Launch Spam');
+
+  const voteRing2 = classifySupportEmail({
+    from: '"Upvotes @ LaunchPact" <ammar@launchpact.io>',
+    to: 'support@boobyte.com',
+    subject: '126 founders could upvote BooByte Pulse today',
+    snippet: 'Join our founder upvote group',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(voteRing2.priority, 'NOISE');
+
+  const coldLead = classifySupportEmail({
+    from: 'Jordan <jordan@studytoolguide.com>',
+    to: 'support@boobyte.com',
+    subject: 'BooByte Pulse - right person?',
+    snippet: 'Quick note about your launch',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(coldLead.priority, 'NOISE');
+
+  const coldSeo = classifySupportEmail({
+    from: 'Nora from Auspia <nora@auspiacompass.com>',
+    to: 'support@boobyte.com',
+    subject: 'Search intents around local analytics dashboards',
+    snippet: 'We mapped search intent for your category',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(coldSeo.priority, 'NOISE');
+
+  const mercuryPromo = classifySupportEmail({
+    from: 'The Mercury Team <no-reply@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Pay and get paid in one place',
+    snippet: 'Simplify your finances with Mercury',
+    labelIds: ['CATEGORY_PROMOTIONS'],
+  });
+  assert.equal(mercuryPromo.priority, 'NOISE');
+  assert.equal(mercuryPromo.category, 'Promotions');
+
+  const mercuryUrgent = classifySupportEmail({
+    from: 'The Mercury Team <no-reply@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Action required: verify your account beneficial owner details',
+    snippet: 'Please confirm your identity verification to avoid a payout pause',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(mercuryUrgent.priority, 'P0');
+
+  const spamSupport = classifySupportEmail({
+    from: 'Random Bot <bot@example.org>',
+    to: 'support@boobyte.com',
+    subject: 'Hello friend',
+    snippet: 'Random unsolicited message',
+    labelIds: ['SPAM'],
+  });
+  assert.equal(spamSupport.priority, 'NOISE');
+
+  const realCustomer = classifySupportEmail({
+    from: 'Alex Dev <alex@example.com>',
+    to: 'support@boobyte.com',
+    subject: 'Need help finding my license key',
+    snippet: 'I bought JOAT Pro and did not see my key in inbox',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(realCustomer.priority, 'P2');
+});

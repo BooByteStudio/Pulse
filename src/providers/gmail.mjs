@@ -90,8 +90,8 @@ const P0_RULES = [
     re: /(?:@microsoft\.com|microsoft\.com|storedeveloper\.microsoft\.com|microsoftstore|partner\s*center|artifact\s+signing|trusted\s+signing|\bwdsi\b|windows\s+defender\s+security\s+intelligence|mandatory\s+due\s+diligence|domain\s+ownership|code\s+signing|azure\.com)/i,
   },
   {
-    tag: 'Google Play / Mercury / KYC',
-    re: /(?:play-console|google\s+play|payments\.google\.com|@mercury\.com|mercury\.com|\bkyc\b|identity\s+verification|beneficial\s+owner|payout\s+paused|account\s+hold)/i,
+    tag: 'Google Play / KYC / Account Hold',
+    re: /(?:play-console|google\s+play|payments\.google\.com|\bkyc\b|identity\s+verification|beneficial\s+owner|payout\s+paused|account\s+hold)/i,
   },
   {
     tag: 'Stripe / Billing Alert',
@@ -112,6 +112,11 @@ const P0_RULES = [
 ];
 
 const STRIPE_DOMAIN_RE = /(?:@stripe\.com|stripe\.com)/i;
+const MERCURY_DOMAIN_RE = /(?:@mercury\.com|mercury\.com)/i;
+const MERCURY_URGENT_RE =
+  /(?:\bkyc\b|identity\s+verification|beneficial\s+owner|payout\s+paused|account\s+hold|account\s+(?:locked|restricted|frozen|suspended)|unauthorized|security\s+alert|wire\s+transfer|ach\s+(?:return|failed|rejected)|card\s+declined|dispute|chargeback|action\s+required|verify\s+your\s+(?:account|identity)|tax\s+document|\b1099\b)/i;
+const MERCURY_PROMO_RE =
+  /(?:pay\s+and\s+get\s+paid\s+in\s+one\s+place|welcome_series|simplify\s+your\s+finances|earn\s+yield|mercury\s+treasury|meet\s+mercury|get\s+more\s+out\s+of\s+mercury)/i;
 const ROUTINE_MARKETING_RE = /(?:monthly\s+digest|webinar|newsletter|product\s+updates|upcoming\s+event|join\s+us\s+at|save\s+your\s+seat)/i;
 
 const P1_CI_FAILURE_RE = /(?:\bRun\s+failed:|workflow\s+(?:run\s+)?failed|\bci\b.*\bfailed\b|all\s+jobs\s+have\s+failed)/i;
@@ -154,7 +159,14 @@ const P1_RULES = [
 
 const NOISE_RULES = [
   { tag: 'Automated Bot', re: /(?:microsoft-github-policy-service\[bot\]|\bmsftbot\b|noreply@github\.com(?=.*automated))/i },
-  { tag: 'Cold Pitch / Spam', re: /(?:guest\s+post|backlink\s+exchange|seo\s+agency|link\s+building|rank\s+#1\s+on\s+google|crypto\s+airdrop|guaranteed\s+traffic|boost\s+your\s+domain\s+authority)/i },
+  {
+    tag: 'PH Vote-Ring / Launch Spam',
+    re: /(?:@upvote\.site|upvote\.site|@launchpact\.io|launchpact\.io|ranking\s+momentum\s+on\s+product\s+hunt|founders?\s+could\s+upvote|upvote\s+network|buy\s+upvotes?|paid\s+upvotes?|upvote\s+exchange|mutual\s+upvote|boost\s+your\s+product\s+hunt|guaranteed\s+top\s+\d+\s+on\s+product\s+hunt|product\s+hunt\s+(?:launch\s+boost|ranking\s+service|hunter\s+package))/i,
+  },
+  {
+    tag: 'Cold Pitch / Spam',
+    re: /(?:guest\s+post|backlink\s+exchange|seo\s+agency|link\s+building|rank\s+#1\s+on\s+google|crypto\s+airdrop|guaranteed\s+traffic|boost\s+your\s+domain\s+authority|search\s+intents?\s+around|\bright\s+person\s*\?|quick\s+question\s+about\s+your\s+launch|saw\s+your\s+launch\s+on\s+product\s+hunt(?=.*(?:book\s+a\s+call|calendar|growth|seo|promote|boost|agency|sponsors?|collab)))/i,
+  },
 ];
 
 const P2_RULES = [
@@ -230,6 +242,25 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     };
   }
 
+  // Mercury sender rule: P0 for real banking/security/KYC alerts; demote promotional/onboarding blasts to NOISE
+  if (MERCURY_DOMAIN_RE.test(from)) {
+    const isPromo = (folder === 'PROMOTIONS' || ROUTINE_MARKETING_RE.test(haystack) || MERCURY_PROMO_RE.test(haystack)) && !MERCURY_URGENT_RE.test(haystack);
+    if (isPromo) {
+      return {
+        priority: 'NOISE',
+        priorityLabel: 'Noise / Archive',
+        category: 'Promotions',
+        folder,
+      };
+    }
+    return {
+      priority: 'P0',
+      priorityLabel: 'P0 Red-Zone',
+      category: 'Mercury Banking / KYC',
+      folder,
+    };
+  }
+
   // 2. Engineering CI Failure, Outbound Outreach Bounces & Account Security notices -> P1 High-Touch
   if (P1_CI_FAILURE_RE.test(haystack)) {
     return {
@@ -296,7 +327,15 @@ export function classifySupportEmail({ from = '', to = '', subject = '', snippet
     }
   }
 
-  // 5. P2 Green-Zone Support Topics
+  // 5. P2 Green-Zone Support Topics (never promote Gmail SPAM folder noise into P2 solely because it hit support@)
+  if (folder === 'SPAM') {
+    return {
+      priority: 'NOISE',
+      priorityLabel: 'Noise / Archive',
+      category: 'Spam / Unmatched',
+      folder,
+    };
+  }
   for (const rule of P2_RULES) {
     if (rule.re.test(haystack)) {
       return {
