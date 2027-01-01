@@ -44,6 +44,7 @@
       </div>
       <div class="status-links">
         <button id="btnCopyMcpConfig" type="button" class="micro-btn" title="Copy read-only OTP-safe MCP server JSON config for local AI agents">[MCP]</button>
+        <button id="btnCopyDigestMd" type="button" class="micro-btn" title="Copy OTP-scrubbed Markdown digest ([M])">[Copy Markdown]</button>
         <button id="btnCopySnapCurl" type="button" class="micro-btn" data-copy-curl="/api/snapshot">[Copy curl]</button>
         <button id="btnCopySnapJson" type="button" class="micro-btn" data-copy-json="snapshot">[Copy JSON]</button>
         <button id="btnShortcuts" type="button" class="micro-btn" title="Keyboard shortcuts ([?])">[?]</button>
@@ -218,9 +219,13 @@
       <div class="panel-head">
         <div class="panel-title-wrap">
           <h2 id="funnelTitle" class="panel-title">Store &amp; Funnel</h2>
-          <div class="panel-desc">Aggregate order and conversion counts (no emails or buyer data)</div>
+          <div class="panel-desc">Aggregate downloads, referrer split, and checkout-click integrity counts (no emails or buyer PII)</div>
         </div>
-        <div id="funnelMeta" class="panel-meta"></div>
+        <div class="panel-meta">
+          <div id="funnelMeta" class="panel-meta"></div>
+          <button type="button" class="micro-btn" data-copy-digest="1">[Copy Markdown]</button>
+          <button type="button" class="micro-btn" data-copy-curl="/api/digest.md">[Copy curl]</button>
+        </div>
       </div>
       <div id="funnelBody"></div>
     </section>
@@ -400,7 +405,7 @@
 
     <footer class="app-footer">
       <div>BooByte Pulse <span id="footerVersion" class="mono">v1.1.1</span> | Local-first on 127.0.0.1 | Zero telemetry</div>
-      <div class="kbd-hint">Keys: [Ctrl+K /] Palette | [T] Theme | [D] Dense | [R] Refresh | [1-5] Jump | [C] curl | [E] JSON | [?] Help</div>
+      <div class="kbd-hint">Keys: [Ctrl+K /] Palette | [T] Theme | [D] Dense | [R] Refresh | [1-5] Jump | [M] Digest | [C] curl | [E] JSON | [?] Help</div>
       <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a> | <a href="https://boobyte.itch.io" target="_blank" rel="noopener noreferrer">boobyte.itch.io</a> | <a id="footerStarGithub" href="https://github.com/BooByteStudio/Pulse" target="_blank" rel="noopener noreferrer">Star on GitHub</a></div>
     </footer>
   </div>
@@ -440,6 +445,7 @@
         <div class="shortcut-row"><span>Jump to Unified Inbox</span><kbd>5</kbd></div>
         <div class="shortcut-row"><span>Cycle Precision Theme (4 Presets)</span><kbd>T</kbd></div>
         <div class="shortcut-row"><span>Toggle [DENSE] Compact Mode</span><kbd>D</kbd></div>
+        <div class="shortcut-row"><span>Copy Markdown Digest (/api/digest.md)</span><kbd>M</kbd></div>
         <div class="shortcut-row"><span>Copy Agent Snapshot curl</span><kbd>C</kbd></div>
         <div class="shortcut-row"><span>Copy Snapshot JSON</span><kbd>E</kbd></div>
         <div class="shortcut-row"><span>Open Flex Card PNG Studio</span><kbd>F</kbd></div>

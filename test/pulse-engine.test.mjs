@@ -24,6 +24,7 @@ import {
   parsePackagePrLive,
 } from '../src/growth-tracker.mjs';
 import { httpRequest } from '../src/http-client.mjs';
+import { buildMarkdownDigest } from '../src/digest.mjs';
 import { MCP_TOOLS, createMcpDispatcher, sanitizeMcpPayload, scrubSensitiveText } from '../src/mcp-server.mjs';
 import {
   DEFAULT_GITHUB_TIMEOUT_MS,
@@ -32,7 +33,7 @@ import {
   replyToOfficialComment,
   saveState,
 } from '../src/pulse-engine.mjs';
-import { fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
+import { analyzeFunnelIntegrity, fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
 import {
   GMAIL_READONLY_SCOPE,
   PINNED_PRIORITY_GMAIL_QUERY,
@@ -3298,4 +3299,200 @@ test('gmail classifier routes NextGen Tools / PH vote-ring / cold launch promos 
     labelIds: ['CATEGORY_PROMOTIONS'],
   });
   assert.equal(mercuryCardDeclined.priority, 'P0');
+});
+
+test('fetchCustomFunnel computes Referrer Split and Checkout-Click Integrity skew flags while stripping PII', async () => {
+  const mockMetrics = {
+    ok: true,
+    windowDays: 30,
+    buyerEmail: 'private@customer.example',
+    totals: { downloads: 97, checksumDownloads: 36, checkoutClicks: 104, completedOrders: 0, totalGrossCents: 0 },
+    productFunnel: [
+      { product: 'studio_pass', downloads: 0, checkoutClicks: 3, completedOrders: 0, grossCents: 0 },
+      { product: 'firefly_pro', downloads: 29, checkoutClicks: 11, completedOrders: 0, grossCents: 0 },
+      { product: 'beam_supporter', downloads: 13, checkoutClicks: 16, completedOrders: 0, grossCents: 0 },
+    ],
+    referrersByHost: {
+      direct: { downloads: 4, checkouts: 10 },
+      'boobyte.com': { downloads: 4, checkouts: 5 },
+      'javascript:alert(1)': { downloads: 1, checkouts: 1 },
+    },
+    referrersByProduct: [
+      { eventType: 'checkout', product: 'studio_pass', referrerHost: 'direct', hits: 2 },
+      { eventType: 'checkout', product: 'studio_pass', referrerHost: 'boobyte.com', hits: 1 },
+      { eventType: 'checkout', product: 'beam_supporter', referrerHost: 'direct', hits: 1 },
+      { eventType: 'download', product: 'firefly', referrerHost: 'boobyte.com', hits: 4 },
+    ],
+  };
+
+  const fn = await fetchCustomFunnel(
+    { funnel: { url: 'https://boobyte.com/api/v1/pulse-metrics', label: 'BooByte Store & Funnel' } },
+    { stats: { installerDownloads: 265 } },
+    { http: async () => ({ ok: true, status: 200, json: mockMetrics }) }
+  );
+
+  assert.equal(fn.ok, true);
+  assert.equal(fn.totalDownloads, 97);
+  assert.equal(fn.checksumDownloads, 36);
+  assert.equal(fn.checkoutClicks, 104);
+  assert.equal(fn.referrerSplit.siteHost, 'boobyte.com');
+  assert.equal(fn.referrerSplit.siteCheckouts, 5);
+  assert.equal(fn.referrerSplit.siteDownloads, 4);
+  assert.equal(fn.referrerSplit.directCheckouts, 10);
+  assert.equal(fn.referrerSplit.directDownloads, 4);
+  assert.equal(fn.referrerSplit.directCheckoutSharePct, 62.5); // 10 / (10 + 5 + 1 sanitized 'other')
+  assert.equal(fn.integrity.status, 'skew_detected');
+  assert.equal(fn.integrity.hasSkewWarning, true);
+  assert.equal(fn.integrity.overallClicksExceedDownloads, true);
+  assert.equal(fn.integrity.directHeavyCheckouts, true);
+  assert.equal(fn.integrity.skewedProductCount, 2);
+  assert.deepEqual(fn.integrity.skewedProducts, ['studio_pass', 'beam_supporter']);
+  assert.equal(/[\u2013\u2014]/.test(fn.integrity.summary), false);
+
+  const studioPass = fn.products.find((p) => p.product === 'studio_pass');
+  const fireflyPro = fn.products.find((p) => p.product === 'firefly_pro');
+  const beamSup = fn.products.find((p) => p.product === 'beam_supporter');
+  assert.equal(studioPass.clicksExceedDownloads, true);
+  assert.deepEqual(studioPass.referrers, { siteCheckouts: 1, directCheckouts: 2, externalCheckouts: 0 });
+  assert.equal(fireflyPro.clicksExceedDownloads, false);
+  assert.equal(beamSup.clicksExceedDownloads, true);
+
+  const serialized = JSON.stringify(fn);
+  assert.equal(serialized.includes('private@customer.example'), false);
+  assert.equal(serialized.includes('javascript:alert'), false);
+
+  // Clean balanced funnel check
+  const cleanCheck = analyzeFunnelIntegrity({
+    totalDownloads: 100,
+    checkoutClicks: 20,
+    ordersCount: 4,
+    products: [{ product: 'app_pro', downloads: 100, checkoutClicks: 20 }],
+    referrerSplit: { siteHost: 'boobyte.com', siteCheckouts: 18, directCheckouts: 2, totalTrackedCheckouts: 20, directCheckoutSharePct: 10 },
+  });
+  assert.equal(cleanCheck.status, 'clean');
+  assert.equal(cleanCheck.hasSkewWarning, false);
+});
+
+test('GET /api/digest.md and MCP pulse_get_snapshot(format=markdown) return honest, dash-free, OTP-scrubbed Markdown with DNS-rebinding & Sec-Fetch-Site guards', async () => {
+  const dir = makeTempDir('boobyte-pulse-digest-');
+  const store = createConfigStore(dir);
+  const poisonedSnap = {
+    ...buildDemoSnapshot('1.1.1'),
+    brandName: 'Northwind \u2014 Demo Studio',
+    supportInbox: {
+      ok: true,
+      readOnly: true,
+      gmailConfigured: true,
+      counts: { total: 2, p0: 1, p1: 1, p2: 0, noise: 0, unread: 2 },
+      items: [
+        {
+          id: 'p0-1',
+          priority: 'P0',
+          category: 'Security Claim',
+          subject: 'Verification code 1\u200b2\u200b3\u200b4\u200b5\u200b6 and G-987654 \u2013 click https://evil.example/reset?token=secretTok999',
+          snippet: 'JWT eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+        },
+        {
+          id: 'p1-1',
+          priority: 'P1',
+          category: 'Engineering / CI Alert',
+          subject: 'Run failed: CI on main',
+          snippet: 'Check workflow logs',
+        },
+      ],
+    },
+  };
+
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    collectFn: async () => poisonedSnap,
+  });
+  const info = await app.listen();
+
+  try {
+    // 1. Valid loopback GET /api/digest.md
+    const okRes = await rawHttp({
+      port: info.port,
+      reqPath: '/api/digest.md',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(okRes.status, 200);
+    assert.match(String(okRes.headers['content-type']), /text\/markdown/);
+    assert.equal(okRes.headers['cache-control'], 'no-store');
+    assert.equal(okRes.headers['cross-origin-resource-policy'], 'same-origin');
+
+    const md = okRes.text;
+    assert.equal(/[\u2013\u2014]/.test(md), false, '/api/digest.md must contain zero em/en dashes');
+    assert.equal(md.includes('123456'), false, '/api/digest.md must leak zero zero-width OTP digits');
+    assert.equal(md.includes('987654'), false, '/api/digest.md must leak zero G-prefixed OTP digits');
+    assert.equal(md.includes('secretTok999'), false, '/api/digest.md must leak zero reset link tokens');
+    assert.equal(md.includes('dozjgNryP4J3jVmNHl0w5N'), false, '/api/digest.md must leak zero JWTs');
+    assert.equal(md.includes('Settled Revenue'), true);
+    assert.equal(md.includes('Funnel Integrity'), true);
+    assert.equal(md.includes('Referrers:'), true);
+    assert.equal(md.includes('GitHub (14d Traffic & Releases)'), true);
+    assert.equal(md.includes('Package Registries'), true);
+    assert.equal(md.includes('automated mirrors'), true);
+    assert.equal(md.includes('Video Reach'), true);
+    assert.equal(md.includes('Actionable Support Inbox'), true);
+    assert.equal(md.includes('[REDACTED-OTP]'), true);
+    assert.equal(md.includes('[REDACTED-VERIFY-LINK]'), true);
+
+    // 2. Host DNS-rebinding & cross-site Sec-Fetch-Site blocked with 403
+    const badHost = await rawHttp({
+      port: info.port,
+      reqPath: '/api/digest.md',
+      headers: { Host: 'evil.attacker.com' },
+    });
+    assert.equal(badHost.status, 403);
+    assert.equal(String(badHost.headers.connection || '').toLowerCase(), 'close');
+
+    const badSite = await rawHttp({
+      port: info.port,
+      reqPath: '/api/digest.md',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(badSite.status, 403);
+
+    // 3. MCP pulse_get_snapshot({ format: 'markdown' }) keeps exact 5 tool names & strict -32602 enum validation
+    assert.equal(MCP_TOOLS.length, 5);
+    const dispatcher = createMcpDispatcher({ port: info.port, store, demoMode: true });
+    const mdReply = await dispatcher.handleMessage({
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'tools/call',
+      params: { name: 'pulse_get_snapshot', arguments: { demo: true, format: 'markdown' } },
+    });
+    assert.equal(mdReply.result.isError, false);
+    const mcpMd = mdReply.result.content[0].text;
+    assert.equal(mcpMd.includes('# Northwind Tools (Demo) - BooByte Pulse Digest'), true);
+    assert.equal(/[\u2013\u2014]/.test(mcpMd), false);
+
+    const badFmt = await dispatcher.handleMessage({
+      jsonrpc: '2.0',
+      id: 22,
+      method: 'tools/call',
+      params: { name: 'pulse_get_snapshot', arguments: { demo: true, format: 'secret_probe_value_999' } },
+    });
+    assert.equal(badFmt.error.code, -32602);
+    assert.equal(badFmt.error.message.includes('secret_probe_value_999'), false);
+
+    // 4. Direct buildMarkdownDigest & UI wiring / strict CSP check
+    const directMd = buildMarkdownDigest(poisonedSnap);
+    assert.equal(/[\u2013\u2014]/.test(directMd), false);
+    const html = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+    const js = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+    assert.equal(html.includes('id="btnCopyDigestMd"'), true);
+    assert.equal(html.includes('data-copy-digest="1"'), true);
+    assert.equal(js.includes('copyMarkdownDigest'), true);
+    assert.equal(js.includes('copy-digest-md'), true);
+    assert.equal(js.includes('funnel-integrity-callout'), true);
+    assert.equal(/<style\b|\bstyle=|\bon[a-z]+\s*=/i.test(html), false);
+    assert.equal(/innerHTML/i.test(js), false);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

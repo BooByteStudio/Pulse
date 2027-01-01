@@ -4,6 +4,7 @@ import http from 'node:http';
 import process from 'node:process';
 import { createConfigStore } from './config-store.mjs';
 import { buildDemoSnapshot } from './demo-data.mjs';
+import { buildMarkdownDigest } from './digest.mjs';
 import { buildDemoDrafts, createDraftStore } from './drafts.mjs';
 import { buildDemoGrowthTracker, createGrowthTrackerStore } from './growth-tracker.mjs';
 import { decodeCommonHtmlEntities, redactOtpCodes, stripInvisibleChars } from './providers/gmail.mjs';
@@ -43,6 +44,11 @@ export const MCP_TOOLS = Object.freeze([
         demo: {
           type: 'boolean',
           description: 'Return sample Demo Mode dataset instead of local accounts (default false).',
+        },
+        format: {
+          type: 'string',
+          enum: ['json', 'markdown'],
+          description: 'Output format: "json" (default) or "markdown" for a concise, OTP-scrubbed founder digest.',
         },
       },
       additionalProperties: false,
@@ -516,7 +522,32 @@ export function createMcpDispatcher({
     const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
     let payload;
     if (name === 'pulse_get_snapshot') {
+      if (safeArgs.format !== undefined && (typeof safeArgs.format !== 'string' || !['json', 'markdown'].includes(safeArgs.format))) {
+        const err = new Error('Invalid format: must be "json" or "markdown"');
+        err.code = -32602;
+        throw err;
+      }
       payload = await loadSnapshot({ refresh: Boolean(safeArgs.refresh), demo: Boolean(safeArgs.demo) });
+      if (safeArgs.format === 'markdown') {
+        const sanitized = sanitizeMcpPayload(payload);
+        const markdown = buildMarkdownDigest(sanitized);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: markdown,
+            },
+          ],
+          structuredContent: {
+            ok: true,
+            format: 'markdown',
+            demoMode: Boolean(sanitized.demoMode),
+            checkedAt: sanitized.checkedAt || '',
+            markdown,
+          },
+          isError: false,
+        };
+      }
     } else if (name === 'pulse_get_inbox') {
       if (safeArgs.limit !== undefined && (typeof safeArgs.limit !== 'number' || !Number.isInteger(safeArgs.limit) || safeArgs.limit < 1 || safeArgs.limit > 100)) {
         const err = new Error('Invalid limit: must be an integer between 1 and 100');

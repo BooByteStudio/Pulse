@@ -604,6 +604,17 @@ function buildJsonPayload(target) {
   return JSON.stringify(snap, null, 2);
 }
 
+async function copyMarkdownDigest(btn = null) {
+  try {
+    const res = await fetch('/api/digest.md', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const markdown = await res.text();
+    await copyClipboardPayload(markdown, btn, 'Copied OTP-scrubbed Markdown digest.');
+  } catch (err) {
+    showToast(`Failed to copy Markdown digest: ${err?.message || err}`, true);
+  }
+}
+
 function jumpToSection(id) {
   const node = $(id);
   if (!node) return;
@@ -629,6 +640,7 @@ function getPaletteCommands() {
     { id: 'tab-drafts', label: 'Open Local Draft Queue Tab', hint: 'Q', run: () => { state.inboxTab = 'drafts'; if (state.snapshot) updateInboxTabUi(state.snapshot); renderDraftQueue(); jumpToSection('inboxPanel'); } },
     { id: 'copy-mcp', label: '[MCP Config] Copy Standard MCP JSON (Claude/Cursor/Antigravity/LM Studio)', hint: 'MCP', run: () => copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied standard mcpServers JSON config.') },
     { id: 'copy-mcp-opencode', label: '[MCP Config] Copy OpenCode MCP JSON ("mcp")', hint: 'MCP', run: () => copyClipboardPayload(OPENCODE_MCP_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Copied OpenCode MCP JSON config.') },
+    { id: 'copy-digest-md', label: 'Copy Markdown Digest (/api/digest.md, OTP-Scrubbed)', hint: 'M', run: () => copyMarkdownDigest($('btnCopyDigestMd')) },
     { id: 'copy-curl', label: 'Copy Agent Snapshot curl Command', hint: 'C', run: () => copyClipboardPayload(buildCurlCommand('/api/snapshot'), $('btnCopySnapCurl'), 'Copied snapshot curl command.') },
     { id: 'copy-json', label: 'Copy Full Snapshot JSON', hint: 'E', run: () => copyClipboardPayload(buildJsonPayload('snapshot'), $('btnCopySnapJson'), 'Copied snapshot JSON.') },
     { id: 'flex', label: 'Open OLED Flex Card PNG Studio', hint: 'F', run: () => openFlexModal() },
@@ -1245,26 +1257,113 @@ function renderFunnel(snap) {
   meta.textContent = '';
   body.textContent = '';
 
+  const integrity = fn.integrity || null;
+  const split = fn.referrerSplit || null;
+  const cleanDls = Number(fn.totalDownloads ?? 0);
+  const clicks = Number(fn.checkoutClicks ?? 0);
+
   meta.appendChild(el('span', { class: 'pill pill-green', text: 'Zero-PII Verified' }));
   meta.appendChild(el('span', { class: 'pill mono', text: `${fn.windowDays || 30}d Window` }));
+  if (integrity) {
+    meta.appendChild(
+      el('span', {
+        class: integrity.hasSkewWarning ? 'pill pill-accent mono' : 'pill pill-green mono',
+        text: integrity.hasSkewWarning ? '[SKEW DETECTED]' : '[INTEGRITY:CLEAN]',
+      })
+    );
+  }
 
   if (!fn.ok) {
     body.appendChild(el('div', { class: 'empty-state', text: `Funnel endpoint warning: ${fn.error || 'Unavailable'}` }));
     return;
   }
 
+  const clicksSub = split && Number(split.totalTrackedCheckouts || 0) > 0
+    ? `${fmtInt(split.siteCheckouts)} ${split.siteHost || 'on-site'} | ${fmtInt(split.directCheckouts)} direct (${Number(split.directCheckoutSharePct || 0).toFixed(1)}%)`
+    : `${fmtInt(fn.ordersCount)} settled orders`;
+
   body.appendChild(
     el(
       'div',
       { class: 'metric-strip' },
-      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Gross Revenue' }), el('div', { class: 'mini-metric-val', text: fn.grossRevenueFormatted || '$0.00' })),
-      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Completed Orders' }), el('div', { class: 'mini-metric-val', text: fmtInt(fn.ordersCount) })),
-      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Checkout Clicks' }), el('div', { class: 'mini-metric-val', text: fmtInt(fn.checkoutClicks) })),
-      el('div', { class: 'mini-metric' }, el('div', { class: 'mini-metric-label', text: 'Conversion Rate' }), el('div', { class: 'mini-metric-val', text: `${Number(fn.overallConversionPct || 0).toFixed(2)}%` }))
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Settled Revenue' }),
+        el('div', { class: 'mini-metric-val', text: fn.grossRevenueFormatted || '$0.00' }),
+        el('div', { class: 'mini-metric-sub', text: `${fmtInt(fn.ordersCount)} completed orders` })
+      ),
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Clean Downloads' }),
+        el('div', { class: 'mini-metric-val', text: fmtInt(cleanDls) }),
+        el('div', { class: 'mini-metric-sub', text: `${fmtInt(fn.checksumDownloads || 0)} checksum hits excluded` })
+      ),
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Checkout Clicks' }),
+        el('div', { class: 'mini-metric-val', text: fmtInt(clicks) }),
+        el('div', { class: 'mini-metric-sub', text: clicksSub })
+      ),
+      el(
+        'div',
+        { class: 'mini-metric' },
+        el('div', { class: 'mini-metric-label', text: 'Conversion Rate' }),
+        el('div', { class: 'mini-metric-val', text: `${Number(fn.overallConversionPct || 0).toFixed(2)}%` }),
+        el('div', { class: 'mini-metric-sub', text: 'Orders / installer downloads' })
+      )
     )
   );
 
+  // Funnel Integrity & Referrer Split Callout (distinguishes on-site intent vs raw direct /buy/* hits)
+  if (integrity || (split && Number(split.totalTrackedCheckouts || 0) > 0)) {
+    const refPills = [];
+    if (split && (split.totalTrackedCheckouts > 0 || split.totalTrackedDownloads > 0)) {
+      refPills.push(
+        el('span', {
+          class: 'pill pill-green mono',
+          text: `${split.siteHost || 'on-site'}: ${fmtInt(split.siteCheckouts)} checkouts / ${fmtInt(split.siteDownloads)} DLs`,
+        })
+      );
+      refPills.push(
+        el('span', {
+          class: split.directCheckouts > split.siteCheckouts ? 'pill pill-accent mono' : 'pill mono',
+          text: `direct /buy/*: ${fmtInt(split.directCheckouts)} checkouts / ${fmtInt(split.directDownloads)} DLs (${Number(split.directCheckoutSharePct || 0).toFixed(1)}%)`,
+        })
+      );
+      if (Number(split.externalCheckouts || 0) > 0 || Number(split.externalDownloads || 0) > 0) {
+        refPills.push(
+          el('span', {
+            class: 'pill mono',
+            text: `external: ${fmtInt(split.externalCheckouts)} checkouts / ${fmtInt(split.externalDownloads)} DLs`,
+          })
+        );
+      }
+    }
+
+    const integrityTag = integrity?.hasSkewWarning
+      ? (integrity.overallClicksExceedDownloads ? '[CLICKS > DLS]' : '[DIRECT SKEW]')
+      : '[INTEGRITY:CLEAN]';
+
+    body.appendChild(
+      el(
+        'div',
+        { class: `traffic-callout funnel-integrity-callout${integrity?.hasSkewWarning ? ' is-skew' : ''}` },
+        el(
+          'div',
+          { class: 'funnel-integrity-note' },
+          el('span', { class: integrity?.hasSkewWarning ? 'pill pill-accent mono' : 'pill pill-green mono', text: integrityTag }),
+          el('span', { text: integrity?.summary || 'Funnel referrer split active.' })
+        ),
+        refPills.length > 0 ? el('div', { class: 'traffic-referrers' }, ...refPills) : null
+      )
+    );
+  }
+
   if (fn.products && fn.products.length > 0) {
+    const siteShort = split?.siteHost || 'site';
     const table = el(
       'table',
       { class: 'data-table' },
@@ -1277,6 +1376,7 @@ function renderFunnel(snap) {
           el('th', { text: 'Product' }),
           el('th', { class: 'num-col', text: 'Downloads' }),
           el('th', { class: 'num-col', text: 'Clicks' }),
+          el('th', { text: 'Referrer Split' }),
           el('th', { class: 'num-col', text: 'Orders' }),
           el('th', { class: 'num-col', text: 'Gross' }),
           el('th', { class: 'num-col', text: 'Conv.' })
@@ -1285,18 +1385,37 @@ function renderFunnel(snap) {
       el(
         'tbody',
         {},
-        ...fn.products.map((p) =>
-          el(
+        ...fn.products.map((p) => {
+          const isSkewed = Boolean(p.clicksExceedDownloads || Number(p.checkoutClicks || 0) > Number(p.downloads || 0));
+          const refs = p.referrers || {};
+          const refParts = [];
+          if (Number(refs.siteCheckouts || 0) > 0) refParts.push(`${fmtInt(refs.siteCheckouts)} ${siteShort}`);
+          if (Number(refs.directCheckouts || 0) > 0) refParts.push(`${fmtInt(refs.directCheckouts)} direct`);
+          if (Number(refs.externalCheckouts || 0) > 0) refParts.push(`${fmtInt(refs.externalCheckouts)} ext`);
+
+          return el(
             'tr',
             {},
-            el('td', { text: p.label || p.product }),
+            el(
+              'td',
+              {},
+              el('span', { text: p.label || p.product }),
+              isSkewed
+                ? el('span', {
+                    class: 'pill pill-accent mono funnel-skew-badge',
+                    title: 'Checkout clicks exceed product downloads (possible direct /buy/* hit or link-scanner skew)',
+                    text: '[CLICKS > DLS]',
+                  })
+                : null
+            ),
             el('td', { class: 'num-col', text: fmtInt(p.downloads) }),
             el('td', { class: 'num-col', text: fmtInt(p.checkoutClicks) }),
+            el('td', { class: 'mono field-hint', text: refParts.length > 0 ? refParts.join(' | ') : '-' }),
             el('td', { class: 'num-col', text: fmtInt(p.completedOrders) }),
             el('td', { class: 'num-col mono', text: p.grossFormatted || '$0.00' }),
             el('td', { class: 'num-col', text: `${Number(p.conversionPct || 0).toFixed(2)}%` })
-          )
-        )
+          );
+        })
       )
     );
     body.appendChild(el('div', { class: 'table-wrap' }, table));
@@ -3133,6 +3252,12 @@ function wireEvents() {
     copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnCopyMcpConfig'), 'Read-only MCP config copied.');
     showPostAhaStarToast('Read-only MCP config copied.');
   });
+  $('btnCopyDigestMd')?.addEventListener('click', () => {
+    copyMarkdownDigest($('btnCopyDigestMd'));
+  });
+  for (const btn of document.querySelectorAll('[data-copy-digest]')) {
+    btn.addEventListener('click', () => copyMarkdownDigest(btn));
+  }
   $('btnSettingsCopyMcpStd')?.addEventListener('click', () => {
     copyClipboardPayload(MCP_CLIENT_CONFIG_SNIPPET, $('btnSettingsCopyMcpStd'), 'Copied standard mcpServers JSON config.');
     if ($('mcpQuickConnectHint')) $('mcpQuickConnectHint').textContent = 'Copied standard mcpServers JSON (Claude Code, Cursor, Antigravity, LM Studio).';
@@ -3804,6 +3929,9 @@ function wireEvents() {
     } else if (k === 'd') {
       ev.preventDefault();
       applyDenseMode(!state.denseMode);
+    } else if (k === 'm') {
+      ev.preventDefault();
+      copyMarkdownDigest($('btnCopyDigestMd'));
     } else if (k === 'c') {
       ev.preventDefault();
       copyClipboardPayload(buildCurlCommand('/api/snapshot'), $('btnCopySnapCurl'), 'Copied snapshot curl command.');

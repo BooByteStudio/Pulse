@@ -106,7 +106,7 @@ OpenCode (`opencode.json`) format:
 
 | Tool | Arguments | What It Returns |
 | :--- | :--- | :--- |
-| `pulse_get_snapshot` | `refresh?: boolean`, `demo?: boolean` | Full sanitized metrics, deltas, GitHub Asset Hits & 14-day Repo Traffic, npm/PyPI/Docker, YouTube, Meta, TikTok, X, and runtime telemetry |
+| `pulse_get_snapshot` | `refresh?: boolean`, `demo?: boolean`, `format?: "json"\|"markdown"` | Full sanitized metrics, deltas, GitHub Asset Hits & 14-day Repo Traffic, npm/PyPI/Docker, YouTube, Meta, TikTok, X, Funnel Referrer Integrity, and runtime telemetry (or concise OTP-scrubbed Markdown digest with `format: "markdown"`) |
 | `pulse_get_inbox` | `priority?: "all"\|"P0"\|"P1"`, `limit?: number` | Read-only support triage inbox + outside social comments with OTP/2FA codes and verification links strictly redacted |
 | `pulse_get_showdown` | `sortBy?: "total"\|"yt"\|"ig"\|"fb"\|"tt"\|"x"` | Cross-Platform Video Showdown matrix sorted by chosen metric |
 | `pulse_get_growth` | *(none)* | Growth & Distribution Monitor (`winget` PRs, directories, outreach waves, funnel health, wait-walls) |
@@ -125,7 +125,7 @@ OpenCode (`opencode.json`) format:
 ![BooByte Pulse Flex Card Studio](docs/screenshot-flex-card.png)
 
 - **Unified Official-API Comment Inbox:** Aggregates outside comments from YouTube Data API v3, Instagram, Facebook, and X, with direct 1-click replies on Meta Graph API v22.0 and X API v2.
-- **Optional Aggregate Store Funnel:** Reads any aggregate JSON endpoint returning order and click counts while discarding non-numeric and PII fields.
+- **Optional Aggregate Store Funnel & Markdown Digest:** Reads any aggregate JSON endpoint returning order, download, checkout-click, and referrer-host counts while discarding non-numeric and PII fields, flagging `clicks > downloads` / direct-hit skew cleanly. Export a concise, OTP-scrubbed founder briefing anytime via `GET /api/digest.md`, `[Copy Markdown]` (`[M]`), `Ctrl+K`, or MCP `pulse_get_snapshot({ format: "markdown" })`.
 
 ---
 

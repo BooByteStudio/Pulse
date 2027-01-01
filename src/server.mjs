@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConfigStore } from './config-store.mjs';
+import { buildMarkdownDigest } from './digest.mjs';
 import {
   DRAFT_HOOK_VARIANTS,
   DRAFT_LIMITS,
@@ -339,6 +340,19 @@ export function createPulseServer({
         const force = url.searchParams.get('refresh') === '1';
         const snap = withRuntime(await cache.getSnapshot({ force }), Date.now() - t0);
         return sendJson(res, snap);
+      }
+
+      if (method === 'GET' && url.pathname === '/api/digest.md') {
+        const t0 = Date.now();
+        const force = url.searchParams.get('refresh') === '1';
+        const snap = withRuntime(await cache.getSnapshot({ force }), Date.now() - t0);
+        const markdown = buildMarkdownDigest(snap);
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(markdown);
       }
 
       if (method === 'POST' && url.pathname === '/api/refresh') {
