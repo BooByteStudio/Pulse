@@ -866,6 +866,87 @@ html[data-density="dense"] .panel-head {
   color: var(--text-dim);
 }
 
+/* BooByte AI Tech Wire Hairline Blade */
+.tech-wire-table td {
+  vertical-align: top;
+}
+
+.tech-wire-score,
+.tech-wire-upvotes {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tech-wire-score {
+  color: var(--text);
+}
+
+.tech-wire-upvotes {
+  color: var(--accent-text);
+}
+
+.tech-wire-comments-sub {
+  display: block;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+.tech-wire-headline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tech-wire-headline {
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.tech-wire-headline:hover {
+  color: var(--accent-text);
+}
+
+.tech-wire-why {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--text-muted);
+  max-width: 72ch;
+}
+
+.tech-wire-source {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  display: block;
+}
+
+.tech-wire-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.tech-wire-discuss {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  background: var(--accent-bg);
+}
+
+.tech-wire-discuss:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
 /* Releases & Packages Hairline Strip */
 .metric-strip {
   display: grid;

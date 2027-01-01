@@ -26,6 +26,7 @@
 
       <div class="topbar-actions">
         <button id="btnCmdPalette" type="button" class="btn" title="Open Command Palette (Ctrl+K or /)">Cmd+K</button>
+        <button id="btnTechWire" type="button" class="btn mono" title="Open BooByte AI Tech Wire ([W])">[W] Tech Wire</button>
         <button id="btnThemeToggle" type="button" class="btn mono" title="Cycle Precision Instrument Theme ([T])">[THEME: SIGNAL OLED]</button>
         <button id="btnDenseToggle" type="button" class="btn mono" aria-pressed="false" title="Toggle compact dense density ([D])">[DENSE]</button>
         <button id="btnFlexCard" type="button" class="btn btn-primary">Flex Card PNG</button>
@@ -213,6 +214,26 @@
       </form>
 
       <div id="growthBody"></div>
+    </section>
+
+    <section id="techWirePanel" class="panel">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <h2 class="panel-title"><span class="panel-index">[W]</span> BooByte AI Tech Wire</h2>
+          <div class="panel-desc">Twice-daily AI benchmarks, coding-agent leaderboards, local-AI hardware telemetry, and model dispatches from boobyte.com/news (06:00 &amp; 18:00 CST)</div>
+        </div>
+        <div class="panel-meta">
+          <div id="techWireMeta" class="panel-meta"></div>
+          <a class="micro-btn" href="https://boobyte.com/news" target="_blank" rel="noopener noreferrer">[boobyte.com/news -&gt;]</a>
+          <button id="btnCopyTechWireCurl" type="button" class="micro-btn" data-copy-curl="/api/tech-wire">[Copy curl]</button>
+          <button id="btnCopyTechWireJson" type="button" class="micro-btn" data-copy-json="tech-wire">[Copy JSON]</button>
+          <button id="btnTechWireRefresh" type="button" class="btn btn-sm btn-primary">Refresh Wire</button>
+        </div>
+      </div>
+      <div class="filter-bar">
+        <div id="techWireFilters" class="filter-pills" role="tablist" aria-label="Tech Wire Category Filter"></div>
+      </div>
+      <div id="techWireBody"></div>
     </section>
 
     <section id="funnelPanel" class="panel hidden">
@@ -405,7 +426,7 @@
 
     <footer class="app-footer">
       <div>BooByte Pulse <span id="footerVersion" class="mono">v1.1.1</span> | Local-first on 127.0.0.1 | Zero telemetry</div>
-      <div class="kbd-hint">Keys: [Ctrl+K /] Palette | [T] Theme | [D] Dense | [R] Refresh | [1-5] Jump | [M] Digest | [C] curl | [E] JSON | [?] Help</div>
+      <div class="kbd-hint">Keys: [Ctrl+K /] Palette | [W] Tech Wire | [T] Theme | [D] Dense | [R] Refresh | [1-5] Jump | [M] Digest | [C] curl | [E] JSON | [?] Help</div>
       <div>Built by <a href="https://boobyte.com" target="_blank" rel="noopener noreferrer">BooByte Studio</a> | <a href="https://boobyte.com/pulse" target="_blank" rel="noopener noreferrer">boobyte.com/pulse</a> | <a href="https://boobyte.itch.io" target="_blank" rel="noopener noreferrer">boobyte.itch.io</a> | <a id="footerStarGithub" href="https://github.com/BooByteStudio/Pulse" target="_blank" rel="noopener noreferrer">Star on GitHub</a></div>
     </footer>
   </div>
@@ -443,6 +464,7 @@
         <div class="shortcut-row"><span>Jump to Releases &amp; Traffic</span><kbd>3</kbd></div>
         <div class="shortcut-row"><span>Jump to Growth Monitor</span><span><kbd>4</kbd> / <kbd>G</kbd></span></div>
         <div class="shortcut-row"><span>Jump to Unified Inbox</span><kbd>5</kbd></div>
+        <div class="shortcut-row"><span>Open BooByte AI Tech Wire (2x Daily)</span><kbd>W</kbd></div>
         <div class="shortcut-row"><span>Cycle Precision Theme (4 Presets)</span><kbd>T</kbd></div>
         <div class="shortcut-row"><span>Toggle [DENSE] Compact Mode</span><kbd>D</kbd></div>
         <div class="shortcut-row"><span>Copy Markdown Digest (/api/digest.md)</span><kbd>M</kbd></div>
@@ -699,7 +721,7 @@
             <button id="btnSettingsCopyMcpOpenCode" type="button" class="btn btn-sm">Copy OpenCode MCP JSON</button>
             <button id="btnSettingsCopyCurl" type="button" class="btn btn-sm">Copy Snapshot curl</button>
           </div>
-          <div id="mcpQuickConnectHint" class="field-hint">Works with Claude Code, Cursor, Antigravity, LM Studio (mcpServers), and OpenCode (mcp). Strictly read-only (5 tools, 0 write access, automatic OTP/2FA &amp; secret scrubbing).</div>
+          <div id="mcpQuickConnectHint" class="field-hint">Works with Claude Code, Cursor, Antigravity, LM Studio (mcpServers), and OpenCode (mcp). Strictly read-only (6 tools, 0 write access, automatic OTP/2FA &amp; secret scrubbing).</div>
         </div>
 
         <div class="field full section-divider">2-Click Stateless OAuth Connect (Optional, 127.0.0.1 PKCE)</div>

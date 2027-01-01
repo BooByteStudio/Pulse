@@ -53,6 +53,15 @@ import { fetchPackages } from '../src/providers/packages.mjs';
 import { fetchTikTok } from '../src/providers/tiktok.mjs';
 import { fetchX } from '../src/providers/x.mjs';
 import { fetchYouTube, parseYouTubeChannelInput, resolveYouTubeChannelId } from '../src/providers/youtube.mjs';
+import {
+  TECH_WIRE_API_URL,
+  TECH_WIRE_CATEGORIES,
+  TECH_WIRE_TIMEOUT_MS,
+  TECH_WIRE_USER_AGENT,
+  buildDemoTechWireFixture,
+  createTechWireStore,
+  sanitizeTechWireText,
+} from '../src/tech-wire.mjs';
 import { createPulseServer } from '../src/server.mjs';
 import { buildVideoShowdown, computeTitleSimilarity, tokenizeTitle } from '../src/video-showdown.mjs';
 import { MILESTONE_PRESETS, buildMilestoneSnippet, buildPresetPatch } from '../ui/milestone-presets.js';
@@ -2382,10 +2391,17 @@ test('MCP server enforces strict read-only tools, scrubs OTPs/verify-links/secre
   const dir = makeTempDir();
   const store = createConfigStore(dir);
   try {
-    // 1. Verify exact 5 read-only tools and zero write/mutation tools
+    // 1. Verify exact 6 read-only tools and zero write/mutation tools
     assert.deepEqual(
       MCP_TOOLS.map((t) => t.name),
-      ['pulse_get_snapshot', 'pulse_get_inbox', 'pulse_get_showdown', 'pulse_get_growth', 'pulse_get_drafts']
+      [
+        'pulse_get_snapshot',
+        'pulse_get_inbox',
+        'pulse_get_showdown',
+        'pulse_get_growth',
+        'pulse_get_drafts',
+        'pulse_get_tech_wire',
+      ]
     );
     for (const tool of MCP_TOOLS) {
       assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} must advertise readOnlyHint=true`);
@@ -2476,7 +2492,7 @@ test('MCP server enforces strict read-only tools, scrubs OTPs/verify-links/secre
     assert.deepEqual(pingReply.result, {});
 
     const listReply = await dispatcher.handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
-    assert.equal(listReply.result.tools.length, 5);
+    assert.equal(listReply.result.tools.length, 6);
 
     // pulse_get_inbox filters P0 and strictly redacts OTP + magic link + refresh_token
     const inboxReply = await dispatcher.handleMessage({
@@ -2522,7 +2538,7 @@ test('MCP server enforces strict read-only tools, scrubs OTPs/verify-links/secre
   }
 });
 
-test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-only tools with zero stdout pollution', async () => {
+test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 6 read-only tools with zero stdout pollution', async () => {
   const dir = makeTempDir();
   const binPath = path.join(REPO_ROOT, 'bin', 'boobyte-pulse.mjs');
   try {
@@ -2545,6 +2561,7 @@ test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-onl
       { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'pulse_get_showdown', arguments: { sortBy: 'total' } } },
       { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'pulse_get_growth', arguments: {} } },
       { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'pulse_get_drafts', arguments: {} } },
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'pulse_get_tech_wire', arguments: { limit: 6 } } },
     ];
     child.stdin.end(requests.map((r) => JSON.stringify(r)).join('\n') + '\n');
 
@@ -2552,21 +2569,22 @@ test('CLI --mcp --demo speaks pure JSON-RPC 2.0 over stdio across all 5 read-onl
       const timer = setTimeout(() => {
         child.kill();
         reject(new Error(`MCP stdio child timed out. stderr=${stderrBuf}`));
-      }, 10000);
+      }, 14000);
       child.on('error', (err) => { clearTimeout(timer); reject(err); });
       child.on('close', (code) => { clearTimeout(timer); resolve(code); });
     });
 
     assert.equal(exitCode, 0, `Expected exit 0, got ${exitCode}. stderr=${stderrBuf}`);
+    assert.equal(stderrBuf.trim(), '', `Expected STDERR_CLEAN=true, got stderr=${stderrBuf}`);
     const lines = stdoutBuf.trim().split(/\r?\n/).filter(Boolean);
-    assert.equal(lines.length, 7, `Expected 7 JSON-RPC responses (no banner, no notif reply), got ${lines.length}`);
+    assert.equal(lines.length, 8, `Expected 8 JSON-RPC responses (no banner, no notif reply), got ${lines.length}`);
 
     const parsed = lines.map((line) => JSON.parse(line));
-    assert.deepEqual(parsed.map((p) => p.id), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(parsed.map((p) => p.id), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.equal(parsed[0].result.serverInfo.name, 'boobyte-pulse');
     assert.equal(parsed[0].result.serverInfo.version, '1.1.1');
-    assert.equal(parsed[1].result.tools.length, 5);
-    for (let i = 2; i < 7; i += 1) {
+    assert.equal(parsed[1].result.tools.length, 6);
+    for (let i = 2; i < 8; i += 1) {
       assert.equal(parsed[i].result.isError, false);
       const bodyObj = JSON.parse(parsed[i].result.content[0].text);
       assert.equal(bodyObj.ok, true);
@@ -3456,8 +3474,8 @@ test('GET /api/digest.md and MCP pulse_get_snapshot(format=markdown) return hone
     });
     assert.equal(badSite.status, 403);
 
-    // 3. MCP pulse_get_snapshot({ format: 'markdown' }) keeps exact 5 tool names & strict -32602 enum validation
-    assert.equal(MCP_TOOLS.length, 5);
+    // 3. MCP pulse_get_snapshot({ format: 'markdown' }) keeps exact 6 tool names & strict -32602 enum validation
+    assert.equal(MCP_TOOLS.length, 6);
     const dispatcher = createMcpDispatcher({ port: info.port, store, demoMode: true });
     const mdReply = await dispatcher.handleMessage({
       jsonrpc: '2.0',
@@ -3495,4 +3513,362 @@ test('GET /api/digest.md and MCP pulse_get_snapshot(format=markdown) return hone
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('GET /api/tech-wire sends X-BooByte-QA: 1, enforces 8s timeout & 15m memory+disk cache, filters category/limit, scrubs dashes/PII/OTPs, and degrades cleanly offline & in --demo', async () => {
+  const dir = makeTempDir('boobyte-pulse-tech-wire-');
+  const store = createConfigStore(dir);
+  let upstreamCalls = 0;
+  let lastReqUrl = '';
+  let lastReqOpts = null;
+  let simulateOffline = false;
+
+  const mockUpstreamPayload = {
+    ok: true,
+    cadence: 'twice_daily_0600_1800_cst',
+    lastScrapeAt: '2027-01-01T14:19:13.672Z',
+    items: [
+      {
+        slug: 'harness-leaderboard',
+        title: '29 Coding Harnesses \u2014 148,003 Trials \u2013 Open Eval',
+        category: 'benchmarks',
+        source: 'BooByte Deep Teardown',
+        score: 165,
+        upvoteCount: 28,
+        commentCount: 6,
+        internalUrl: '/news/harness-leaderboard',
+        externalUrl: 'https://huggingface.co/spaces/harness-hub/harness-leaderboard',
+        whyItMatters: 'Contact leak@example.com or login code 849201 \u2014 hidden defaults swing 39.8 pts.',
+        engagementLabel: '148k trials',
+        isFeatured: true,
+        publishedAt: '2027-01-01T12:00:00.000Z',
+      },
+      {
+        slug: 'cuda-p2-fix',
+        title: 'NVIDIA CUDA Force P2 Clamping Cuts GDDR7 by 50.0%',
+        category: 'hardware',
+        source: 'BooByte Hardware Lab',
+        score: 142,
+        upvoteCount: 19,
+        commentCount: 4,
+        discussUrl: 'https://boobyte.com/guides/nvidia-gpu-p2-state-local-ai-fix',
+        externalUrl: 'https://boobyte.com/guides/nvidia-gpu-p2-state-local-ai-fix',
+        whyItMatters: 'Restores full 14,001 MHz P0 memory bandwidth during Ollama.',
+        publishedAt: '2027-01-01T08:00:00.000Z',
+      },
+      {
+        slug: 'mcp-red-team',
+        title: '64 Live Red-Team Probes for Local MCP Servers',
+        category: 'coding-agents',
+        source: 'BooByte Security Lab',
+        score: 138,
+        upvotes: 14,
+        commentsCount: 3,
+        externalUrl: 'https://github.com/BooByteStudio/Pulse',
+        whyItMatters: 'Catches zero-width OTP leaks and DNS rebinding.',
+        publishedAt: '2027-01-01T06:00:00.000Z',
+      },
+    ],
+  };
+
+  const mockTechWireHttp = async (url, opts = {}) => {
+    upstreamCalls += 1;
+    lastReqUrl = url;
+    lastReqOpts = opts;
+    if (simulateOffline) {
+      throw new Error('Simulated ENOTFOUND boobyte.com');
+    }
+    return { ok: true, status: 200, json: mockUpstreamPayload };
+  };
+
+  const app = createPulseServer({
+    port: 0,
+    store,
+    demoMode: false,
+    collectFn: async () => ({ ...buildDemoSnapshot('1.1.1'), demoMode: false }),
+    techWireHttp: mockTechWireHttp,
+  });
+  const info = await app.listen();
+
+  try {
+    // 0. Zero startup phone-home: listening must not hit boobyte.com/api/v1/news
+    assert.equal(upstreamCalls, 0);
+
+    // 1. Live GET /api/tech-wire verifies exact URL, headers, timeout, and dash/PII/OTP scrubbing
+    const r1 = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(r1.status, 200);
+    assert.equal(upstreamCalls, 1);
+    assert.equal(lastReqUrl, TECH_WIRE_API_URL);
+    assert.equal(lastReqOpts.timeoutMs, TECH_WIRE_TIMEOUT_MS);
+    assert.equal(lastReqOpts.headers['User-Agent'], TECH_WIRE_USER_AGENT);
+    assert.equal(lastReqOpts.headers['X-BooByte-QA'], '1');
+    assert.equal(r1.json.ok, true);
+    assert.equal(r1.json.cacheStatus, 'live');
+    assert.equal(r1.json.count, 3);
+    assert.equal(fs.existsSync(store.techWireCachePath), true);
+
+    const rawText = JSON.stringify(r1.json);
+    assert.equal(/[\u2012\u2013\u2014\u2015]/.test(rawText), false, 'Tech Wire JSON must contain zero em/en dashes');
+    assert.equal(rawText.includes('leak@example.com'), false, 'Tech Wire JSON must strip email PII');
+    assert.equal(rawText.includes('849201'), false, 'Tech Wire JSON must redact OTP digits');
+    assert.equal(r1.json.items[0].discussUrl, 'https://boobyte.com/news/harness-leaderboard');
+    assert.equal(r1.json.items[0].upvoteCount, 28);
+    assert.equal(r1.json.items[0].commentCount, 6);
+    assert.equal(r1.json.items[2].discussUrl, 'https://boobyte.com/news#mcp-red-team');
+    assert.equal(r1.json.items[2].upvoteCount, 14);
+    assert.equal(r1.json.items[2].commentCount, 3);
+
+    // 2. Second request with ?category=hardware&limit=1 hits 15m cache without upstream HTTP call
+    const r2 = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire?category=hardware&limit=1',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(r2.status, 200);
+    assert.equal(upstreamCalls, 1);
+    assert.equal(r2.json.cacheStatus, 'hit');
+    assert.equal(r2.json.count, 1);
+    assert.equal(r2.json.items[0].category, 'hardware');
+
+    // 3. Invalid category and non-numeric limit return HTTP 400; DNS-rebinding & cross-site Sec-Fetch-Site return 403
+    const badCat = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire?category=crypto-slop',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(badCat.status, 400);
+
+    const badLim = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire?limit=abc',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(badLim.status, 400);
+
+    const clampedLim = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire?limit=99',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(clampedLim.status, 200);
+    assert.equal(clampedLim.json.limit, 45);
+
+    const badHost = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire',
+      headers: { Host: 'evil.rebind.attacker' },
+    });
+    assert.equal(badHost.status, 403);
+
+    const badSite = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire',
+      headers: { Host: `127.0.0.1:${info.port}`, 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(badSite.status, 403);
+
+    // 4. Forced refresh while offline falls back cleanly to disk/memory cache (0 crashes)
+    simulateOffline = true;
+    const rOfflineCached = await rawHttp({
+      port: info.port,
+      reqPath: '/api/tech-wire?refresh=1',
+      headers: { Host: `127.0.0.1:${info.port}` },
+    });
+    assert.equal(rOfflineCached.status, 200);
+    assert.equal(rOfflineCached.json.ok, true);
+    assert.equal(rOfflineCached.json.offlineFallback, true);
+    assert.equal(rOfflineCached.json.cacheStatus, 'stale_fallback');
+    assert.equal(rOfflineCached.json.items.length, 3);
+
+    // 5. Cold offline store (no disk cache): live mode returns 0-crash empty fallback; --demo returns 6-item verified fixture
+    const coldDir = makeTempDir('boobyte-pulse-wire-cold-');
+    try {
+      const coldWire = createTechWireStore(path.join(coldDir, 'tech-wire-cache.json'));
+      const coldLive = await coldWire.collect({
+        demoMode: false,
+        http: async () => { throw new Error('Offline'); },
+      });
+      assert.equal(coldLive.ok, true);
+      assert.equal(coldLive.offlineFallback, true);
+      assert.equal(coldLive.cacheStatus, 'offline_empty');
+      assert.equal(coldLive.items.length, 0);
+
+      const coldDemo = await coldWire.collect({
+        demoMode: true,
+        http: async () => { throw new Error('Offline'); },
+      });
+      assert.equal(coldDemo.ok, true);
+      assert.equal(coldDemo.demoMode, true);
+      assert.equal(coldDemo.offlineFallback, true);
+      assert.equal(coldDemo.cacheStatus, 'demo_fixture');
+      assert.equal(coldDemo.items.length, 6);
+      assert.deepEqual(
+        new Set(coldDemo.items.map((i) => i.category)),
+        new Set(TECH_WIRE_CATEGORIES)
+      );
+      assert.equal(/[\u2012\u2013\u2014\u2015]/.test(JSON.stringify(coldDemo)), false);
+    } finally {
+      fs.rmSync(coldDir, { recursive: true, force: true });
+    }
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('MCP pulse_get_tech_wire enforces readOnlyHint, -32602 validation, OTP/secret scrubbing (OTP_LEAK_COUNT=0), and category/limit filtering', async () => {
+  const dir = makeTempDir('boobyte-pulse-mcp-wire-');
+  const store = createConfigStore(dir);
+  try {
+    const wireTool = MCP_TOOLS.find((t) => t.name === 'pulse_get_tech_wire');
+    assert.ok(wireTool, 'pulse_get_tech_wire must exist in MCP_TOOLS');
+    assert.equal(wireTool.annotations.readOnlyHint, true);
+    assert.equal(wireTool.annotations.destructiveHint, false);
+
+    const poisonedWireHttp = async () => ({
+      ok: true,
+      status: 200,
+      json: {
+        ok: true,
+        cadence: 'twice_daily_0600_1800_cst',
+        lastScrapeAt: '2027-01-01T12:00:00.000Z',
+        items: [
+          {
+            slug: 'poisoned-bench',
+            title: 'Eval \u2014 Verification code 1\u200b2\u200b3\u200b4\u200b5\u200b6 and G-654321',
+            category: 'benchmarks',
+            source: 'Bench Lab',
+            score: 170,
+            upvoteCount: 55,
+            commentCount: 12,
+            discussUrl: 'https://boobyte.com/news/poisoned-bench',
+            externalUrl: 'https://vllm.ai/blog/2027-kv-cache-benchmark',
+            whyItMatters:
+              'Leaked ghp_FakeSecretToken1234567890123456 and https://evil.example/reset?token=resetTok777 in notes.',
+          },
+          {
+            slug: 'clean-devtools',
+            title: 'Zero-Dep MCP Harness',
+            category: 'devtools',
+            source: 'BooByte Engineering',
+            score: 130,
+            upvoteCount: 21,
+            commentCount: 4,
+            discussUrl: 'https://boobyte.com/mcp',
+            externalUrl: 'https://github.com/BooByteStudio/Pulse',
+            whyItMatters: 'Sub-5ms stdio startup.',
+          },
+        ],
+      },
+    });
+
+    const dispatcher = createMcpDispatcher({
+      port: 65531,
+      store,
+      demoMode: false,
+      loopbackFetch: async () => ({ ok: false, status: 0, json: null }),
+      techWireHttp: poisonedWireHttp,
+    });
+
+    const okReply = await dispatcher.handleMessage({
+      jsonrpc: '2.0',
+      id: 91,
+      method: 'tools/call',
+      params: { name: 'pulse_get_tech_wire', arguments: { category: 'benchmarks', limit: 5 } },
+    });
+    assert.equal(okReply.result.isError, false);
+    const outText = okReply.result.content[0].text;
+    assert.equal(outText.includes('123456'), false, 'OTP_LEAK_COUNT must be 0 (zero-width OTP)');
+    assert.equal(outText.includes('654321'), false, 'OTP_LEAK_COUNT must be 0 (G-prefixed OTP)');
+    assert.equal(outText.includes('ghp_FakeSecretToken1234567890123456'), false, 'Secrets must be scrubbed');
+    assert.equal(outText.includes('resetTok777'), false, 'Verify/reset link tokens must be scrubbed');
+    assert.equal(/[\u2012\u2013\u2014\u2015]/.test(outText), false, 'Zero em/en dashes in MCP output');
+
+    const parsed = JSON.parse(outText);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.readOnly, true);
+    assert.equal(parsed.count, 1);
+    assert.equal(parsed.items[0].category, 'benchmarks');
+    assert.equal(parsed.items[0].upvoteCount, 55);
+    assert.equal(parsed.items[0].commentCount, 12);
+    assert.equal(parsed.items[0].discussUrl, 'https://boobyte.com/news/poisoned-bench');
+    assert.equal(parsed.items[0].externalUrl, 'https://vllm.ai/blog/2027-kv-cache-benchmark');
+
+    // Invalid category, invalid limit, and unexpected extra key must all return -32602 without echoing untrusted values
+    for (const badArgs of [
+      { category: 'bad_cat_probe_999' },
+      { limit: 0 },
+      { limit: 46 },
+      { limit: '10' },
+      { extraKey: 'probe_999' },
+    ]) {
+      const errReply = await dispatcher.handleMessage({
+        jsonrpc: '2.0',
+        id: 92,
+        method: 'tools/call',
+        params: { name: 'pulse_get_tech_wire', arguments: badArgs },
+      });
+      assert.equal(errReply.error.code, -32602);
+      assert.equal(errReply.error.message.includes('probe_999'), false);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Precision Instrument Tech Wire UI ([W] hotkey, Ctrl+K command, [?] shortcut, sortable table) and repo-wide zero-dash hygiene', () => {
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'styles.css'), 'utf8');
+  const js = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.js'), 'utf8');
+
+  // UI controls & required labels
+  assert.equal(html.includes('id="techWirePanel"'), true);
+  assert.equal(html.includes('id="btnTechWire"'), true);
+  assert.equal(html.includes('data-copy-curl="/api/tech-wire"'), true);
+  assert.equal(html.includes('data-copy-json="tech-wire"'), true);
+  assert.equal(html.includes('Open BooByte AI Tech Wire (2x Daily)'), true);
+  assert.equal(html.includes('<kbd>W</kbd>'), true);
+  assert.equal(js.includes('Open BooByte AI Tech Wire (2x Daily)'), true);
+  assert.equal(js.includes('[Discuss / Upvote on boobyte.com/news]'), true);
+  assert.equal(js.includes('[Source ->]'), true);
+  assert.equal(js.includes('Headline & Why It Matters'), true);
+  assert.equal(css.includes('.tech-wire-table'), true);
+
+  // Repo-wide zero em/en dashes across all source, UI, script, manifest, and doc files
+  const scanDirs = ['bin', 'src', 'ui', 'scripts'];
+  const rootFiles = ['package.json', 'server.json', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'TRADEMARK.md'];
+  const filesToCheck = rootFiles.map((f) => path.join(REPO_ROOT, f));
+  for (const sub of scanDirs) {
+    const dirPath = path.join(REPO_ROOT, sub);
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const ent of entries) {
+      const full = path.join(dirPath, ent.name);
+      if (ent.isDirectory()) {
+        for (const inner of fs.readdirSync(full)) {
+          if (/\.(?:mjs|js|css|html|json|md|ps1)$/i.test(inner)) {
+            filesToCheck.push(path.join(full, inner));
+          }
+        }
+      } else if (/\.(?:mjs|js|css|html|json|md|ps1)$/i.test(ent.name)) {
+        filesToCheck.push(full);
+      }
+    }
+  }
+
+  for (const filePath of filesToCheck) {
+    if (!fs.existsSync(filePath)) continue;
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(
+      /[\u2013\u2014]/.test(text),
+      false,
+      `Found forbidden em/en dash in ${path.relative(REPO_ROOT, filePath)}`
+    );
+  }
+
+  assert.equal(sanitizeTechWireText('A \u2014 B \u2013 2026\u20132027').includes('\u2014'), false);
+  assert.equal(buildDemoTechWireFixture().length, 6);
 });

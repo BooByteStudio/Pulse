@@ -20,7 +20,7 @@ BooByte Pulse runs strictly on `127.0.0.1` with **0 runtime npm dependencies**, 
 
 - **Try instantly in Demo Mode:** `npx -y boobyte-pulse --demo`
 - **Start live local dashboard (`127.0.0.1:8791`):** `npx -y boobyte-pulse`
-- **Connect local AI agents (read-only OTP-safe 5-tool MCP server):** `npx -y boobyte-pulse --mcp`
+- **Connect local AI agents (read-only OTP-safe 6-tool MCP server):** `npx -y boobyte-pulse --mcp`
 
 **Watch the 2-minute 4K walkthrough (v1.0.0 Windows installer & setup):** [BooByte Pulse v1.0.0 Launch Demo on YouTube](https://www.youtube.com/watch?v=mdaYaF6TC1Y) | [Windows Installer Release (`v1.0.0`)](https://github.com/BooByteStudio/Pulse/releases/tag/v1.0.0)
 
@@ -111,6 +111,7 @@ OpenCode (`opencode.json`) format:
 | `pulse_get_showdown` | `sortBy?: "total"\|"yt"\|"ig"\|"fb"\|"tt"\|"x"` | Cross-Platform Video Showdown matrix sorted by chosen metric |
 | `pulse_get_growth` | *(none)* | Growth & Distribution Monitor (`winget` PRs, directories, outreach waves, funnel health, wait-walls) |
 | `pulse_get_drafts` | *(none)* | Locally staged drafts from `drafts.json` with hygiene lint status |
+| `pulse_get_tech_wire` | `category?: "all"\|"benchmarks"\|"coding-agents"\|"local-ai"\|"models"\|"hardware"\|"devtools"`, `limit?: number` | Twice-daily BooByte AI Tech Wire (`boobyte.com/news`) benchmarks, coding-agent leaderboards, local-AI hardware dispatches, and model releases (`score`, `upvoteCount`, `commentCount`, `discussUrl`, `externalUrl`, `whyItMatters`) |
 
 ---
 
@@ -185,7 +186,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pulse-notify.ps1
 npm test
 ```
 
-Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key wrapping, cross-origin redirect auth stripping, DNS-rebinding and `X-Pulse-Request` CSRF guards, GitHub ETag/403 caching and 14-day Repo Traffic API, npm/PyPI/Docker Hub counters, YouTube `@handle` resolution, Meta insight short-circuiting, TikTok/X token rotation, Video Showdown clustering, read-only Gmail Support Inbox triage + OTP redaction (`OTP_LEAK_COUNT=0`), 4 Precision Instrument themes + strict CSP, and the 5-tool read-only stdio MCP server (`--mcp`).
+Runs the built-in `node:test` suite covering `AES-256-GCM` + Windows DPAPI key wrapping, cross-origin redirect auth stripping, DNS-rebinding and `X-Pulse-Request` CSRF guards, GitHub ETag/403 caching and 14-day Repo Traffic API, npm/PyPI/Docker Hub counters, YouTube `@handle` resolution, Meta insight short-circuiting, TikTok/X token rotation, Video Showdown clustering, read-only Gmail Support Inbox triage + OTP redaction (`OTP_LEAK_COUNT=0`), 4 Precision Instrument themes + strict CSP, BooByte AI Tech Wire (`GET /api/tech-wire` + `[W]` blade), and the 6-tool read-only stdio MCP server (`--mcp`).
 
 ---
 

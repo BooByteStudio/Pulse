@@ -33,6 +33,7 @@ import {
   replyToOfficialComment,
   saveState,
 } from './pulse-engine.mjs';
+import { createTechWireStore } from './tech-wire.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.resolve(__dirname, '..', 'ui');
@@ -117,6 +118,7 @@ export function createPulseServer({
   collectFn = collectSnapshot,
   oauthHttp = undefined,
   growthHttp = undefined,
+  techWireHttp = undefined,
   beamUrl = DEFAULT_BEAM_ECOSYSTEM_URL,
   beamTransport = undefined,
   onShutdown = null,
@@ -131,6 +133,7 @@ export function createPulseServer({
   let activePort = port;
   const draftStore = createDraftStore(store.draftsPath);
   const growthStore = createGrowthTrackerStore(store.growthTrackerPath, store.growthCachePath);
+  const techWireStore = createTechWireStore(store.techWireCachePath);
   const isDpapiLocked = () => {
     if (process.platform !== 'win32') return false;
     try {
@@ -483,6 +486,28 @@ export function createPulseServer({
           ...(beamTransport ? { transport: beamTransport } : {}),
         });
         return sendJson(res, result, result.status || (result.ok ? 200 : 502));
+      }
+
+      if (method === 'GET' && url.pathname === '/api/tech-wire') {
+        const force = url.searchParams.get('refresh') === '1';
+        const rawCategory = url.searchParams.get('category') || 'all';
+        let parsedLimit = 35;
+        if (url.searchParams.has('limit')) {
+          const rawLimit = String(url.searchParams.get('limit') || '').trim();
+          const numLimit = Number(rawLimit);
+          if (!rawLimit || !Number.isFinite(numLimit)) {
+            return sendJson(res, { ok: false, error: 'Invalid limit parameter (expected integer 1 to 45).' }, 400);
+          }
+          parsedLimit = Math.max(1, Math.min(45, Math.floor(numLimit)));
+        }
+        const wire = await techWireStore.collect({
+          category: rawCategory,
+          limit: parsedLimit,
+          force,
+          demoMode: cache.isDemoMode(),
+          ...(techWireHttp ? { http: techWireHttp } : {}),
+        });
+        return sendJson(res, wire);
       }
 
       if (method === 'GET' && url.pathname === '/api/growth-tracker') {

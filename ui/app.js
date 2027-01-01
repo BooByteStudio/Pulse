@@ -136,6 +136,16 @@ function resolvePrecisionTheme(id) {
 }
 
 const DRAFT_STATUS_ORDER = ['idea', 'scripted', 'filmed', 'rendered', 'scheduled', 'published'];
+const TECH_WIRE_CATEGORY_ORDER = ['all', 'benchmarks', 'coding-agents', 'local-ai', 'models', 'hardware', 'devtools'];
+const TECH_WIRE_CATEGORY_LABELS = {
+  all: 'All',
+  benchmarks: 'Benchmarks',
+  'coding-agents': 'Coding Agents',
+  'local-ai': 'Local AI',
+  models: 'Models',
+  hardware: 'Hardware',
+  devtools: 'Devtools',
+};
 const DRAFT_PLATFORM_LABELS = {
   youtube: 'YT 16:9',
   youtube_shorts: 'SHORTS',
@@ -186,6 +196,9 @@ const state = {
   editingDraftId: null,
   growth: null,
   growthTab: 'overview',
+  techWire: null,
+  techWireCategory: 'all',
+  techWireSort: { key: 'score', dir: 'desc' },
   hideOwner: true,
   theme: 'signal-oled',
   denseMode: false,
@@ -600,6 +613,7 @@ function buildJsonPayload(target) {
   if (target === 'showdown') return JSON.stringify(snap.showdown || {}, null, 2);
   if (target === 'releases') return JSON.stringify({ github: snap.platforms?.github || {}, packages: snap.packages || {} }, null, 2);
   if (target === 'growth') return JSON.stringify(state.growth || {}, null, 2);
+  if (target === 'tech-wire') return JSON.stringify(state.techWire || {}, null, 2);
   if (target === 'inbox') return JSON.stringify({ supportInbox: snap.supportInbox || {}, comments: snap.comments || [] }, null, 2);
   return JSON.stringify(snap, null, 2);
 }
@@ -621,8 +635,16 @@ function jumpToSection(id) {
   node.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+function openTechWireView() {
+  if (!state.techWire) {
+    loadTechWire(false);
+  }
+  jumpToSection('techWirePanel');
+}
+
 function getPaletteCommands() {
   return [
+    { id: 'tech-wire', label: 'Open BooByte AI Tech Wire (2x Daily)', hint: 'W', run: () => openTechWireView() },
     { id: 'refresh', label: 'Refresh Live Snapshot', hint: 'R', run: () => loadSnapshot(true) },
     { id: 'theme-cycle', label: `Cycle Precision Theme (Current: ${resolvePrecisionTheme(state.theme).label})`, hint: 'T', run: () => cycleTheme() },
     { id: 'theme-signal', label: 'Theme: Signal OLED (Dark + Signal Orange)', hint: 'OLED', run: () => applyTheme('signal-oled', true, true) },
@@ -2881,6 +2903,262 @@ async function loadGrowthTracker(force = false) {
   }
 }
 
+async function loadTechWire(force = false) {
+  const btn = $('btnTechWireRefresh');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = force ? 'Syncing...' : 'Loading...';
+  }
+  try {
+    const qs = new URLSearchParams({ limit: '35' });
+    if (force) qs.set('refresh', '1');
+    const res = await apiJson(`/api/tech-wire?${qs.toString()}`);
+    if (res.ok) {
+      state.techWire = res;
+      renderTechWire();
+    } else {
+      showToast(res.error || 'Could not load BooByte AI Tech Wire.', true);
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Refresh Wire';
+    }
+  }
+}
+
+function renderTechWire() {
+  const wire = state.techWire;
+  const meta = $('techWireMeta');
+  const filtersEl = $('techWireFilters');
+  const body = $('techWireBody');
+  if (!meta || !filtersEl || !body) return;
+  meta.textContent = '';
+  filtersEl.textContent = '';
+  body.textContent = '';
+
+  const activeCat = state.techWireCategory || 'all';
+  const curlBtn = $('btnCopyTechWireCurl');
+  if (curlBtn) {
+    curlBtn.setAttribute(
+      'data-copy-curl',
+      activeCat === 'all' ? '/api/tech-wire' : `/api/tech-wire?category=${encodeURIComponent(activeCat)}`
+    );
+  }
+
+  if (!wire) {
+    meta.appendChild(el('span', { class: 'pill mono', text: '[2X DAILY]' }));
+    body.appendChild(
+      el(
+        'div',
+        { class: 'empty-state' },
+        'BooByte AI Tech Wire ready on demand (zero cold-start phone-home). ',
+        el('button', {
+          type: 'button',
+          class: 'btn btn-sm btn-primary',
+          text: 'Load AI Tech Wire',
+          onClick: () => loadTechWire(false),
+        })
+      )
+    );
+    return;
+  }
+
+  const allItems = Array.isArray(wire.items) ? wire.items : [];
+  const counts = wire.categoryCounts || {};
+  const totalCount = Number.isFinite(Number(counts.all)) ? Number(counts.all) : allItems.length;
+
+  meta.appendChild(el('span', { class: 'pill pill-accent mono', text: `[${fmtInt(totalCount)} SIGNALS]` }));
+  meta.appendChild(el('span', { class: 'pill mono', text: '[2X DAILY 06:00/18:00 CST]' }));
+  if (wire.cacheStatus) {
+    const cacheLabel = wire.offlineFallback
+      ? wire.cacheStatus === 'demo_fixture'
+        ? 'CACHE:DEMO_FIXTURE'
+        : 'CACHE:OFFLINE_FALLBACK'
+      : `CACHE:${String(wire.cacheStatus).toUpperCase()}`;
+    meta.appendChild(el('span', { class: 'pill mono', text: cacheLabel }));
+  }
+  if (wire.lastScrapeAt) {
+    meta.appendChild(el('span', { class: 'pill mono', text: `SCRAPED ${fmtRelativeTime(wire.lastScrapeAt).toUpperCase()}` }));
+  }
+
+  for (const catKey of TECH_WIRE_CATEGORY_ORDER) {
+    const catCount =
+      catKey === 'all'
+        ? totalCount
+        : Number.isFinite(Number(counts[catKey]))
+          ? Number(counts[catKey])
+          : allItems.filter((it) => it.category === catKey).length;
+    const isActive = activeCat === catKey;
+    filtersEl.appendChild(
+      el('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': String(isActive),
+        class: `filter-pill${isActive ? ' active' : ''}`,
+        text: `${TECH_WIRE_CATEGORY_LABELS[catKey] || catKey} (${fmtInt(catCount)})`,
+        onClick: () => {
+          state.techWireCategory = catKey;
+          renderTechWire();
+        },
+      })
+    );
+  }
+
+  const filtered = activeCat === 'all' ? allItems : allItems.filter((it) => it.category === activeCat);
+  if (filtered.length === 0) {
+    body.appendChild(
+      el('div', {
+        class: 'empty-state',
+        text: wire.offlineFallback
+          ? 'Offline with no cached Tech Wire signals for this filter yet. Click Refresh Wire when back online.'
+          : 'No Tech Wire signals matched this category filter.',
+      })
+    );
+    return;
+  }
+
+  const sortKey = state.techWireSort?.key || 'score';
+  const sortDir = state.techWireSort?.dir === 'asc' ? 'asc' : 'desc';
+  const getVal = (row, key) => {
+    if (key === 'score') return Number(row.score || 0);
+    if (key === 'upvoteCount') return Number(row.upvoteCount || 0);
+    if (key === 'category') return String(row.category || '').toLowerCase();
+    if (key === 'source') return String(row.source || '').toLowerCase();
+    return String(row.title || '').toLowerCase();
+  };
+  const sorted = [...filtered].sort((a, b) => {
+    const va = getVal(a, sortKey);
+    const vb = getVal(b, sortKey);
+    if (typeof va === 'string' && typeof vb === 'string') {
+      return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+    }
+    if (va !== vb) {
+      return sortDir === 'asc' ? va - vb : vb - va;
+    }
+    return Number(b.score || 0) - Number(a.score || 0);
+  });
+
+  const makeSortableTh = (label, key, extraCls = '') => {
+    const isActive = sortKey === key;
+    const arrow = isActive ? (sortDir === 'asc' ? '\u25B2' : '\u25BC') : '\u25BC';
+    return el(
+      'th',
+      {
+        class: `${extraCls} sortable${isActive ? ' sort-active' : ''}`.trim(),
+        title: `Sort by ${label}`,
+        onClick: () => {
+          if (state.techWireSort.key === key) {
+            state.techWireSort.dir = state.techWireSort.dir === 'desc' ? 'asc' : 'desc';
+          } else {
+            const defaultAsc = key === 'category' || key === 'title' || key === 'source';
+            state.techWireSort = { key, dir: defaultAsc ? 'asc' : 'desc' };
+          }
+          renderTechWire();
+        },
+      },
+      label,
+      el('span', { class: 'sort-arrow', text: arrow })
+    );
+  };
+
+  const thead = el(
+    'thead',
+    {},
+    el(
+      'tr',
+      {},
+      makeSortableTh('Score', 'score', 'num-col'),
+      makeSortableTh('\u25B2 Upvotes', 'upvoteCount', 'num-col'),
+      makeSortableTh('Category', 'category'),
+      makeSortableTh('Headline & Why It Matters', 'title'),
+      makeSortableTh('Source', 'source'),
+      el('th', { text: 'Actions' })
+    )
+  );
+
+  const tbody = el('tbody');
+  for (const item of sorted) {
+    const discussHref = safeHref(item.discussUrl) || 'https://boobyte.com/news';
+    const sourceHref = safeHref(item.externalUrl) || discussHref;
+    const catPillCls = item.isFeatured || item.category === 'benchmarks' ? 'pill pill-accent mono' : 'pill mono';
+    const subParts = [];
+    if (item.engagementLabel) subParts.push(item.engagementLabel);
+    if (item.publishedAt) subParts.push(fmtRelativeTime(item.publishedAt));
+
+    const tr = el(
+      'tr',
+      {},
+      el('td', { class: 'num-col tech-wire-score', text: fmtInt(item.score) }),
+      el(
+        'td',
+        { class: 'num-col' },
+        el('span', { class: 'tech-wire-upvotes', text: `\u25B2 ${fmtInt(item.upvoteCount)}` }),
+        item.commentCount > 0
+          ? el('span', { class: 'tech-wire-comments-sub', text: `${fmtInt(item.commentCount)} ${item.commentCount === 1 ? 'comment' : 'comments'}` })
+          : null
+      ),
+      el(
+        'td',
+        {},
+        el('span', { class: catPillCls, text: `[${String(item.category || 'devtools').toUpperCase()}]` })
+      ),
+      el(
+        'td',
+        {},
+        el(
+          'div',
+          { class: 'tech-wire-headline-row' },
+          el('a', {
+            class: 'tech-wire-headline',
+            href: sourceHref,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            text: item.title,
+          }),
+          item.isFeatured ? el('span', { class: 'pill pill-accent mono', text: 'FEATURED' }) : null
+        ),
+        item.whyItMatters ? el('div', { class: 'tech-wire-why', text: item.whyItMatters }) : null,
+        subParts.length > 0 ? el('div', { class: 'showdown-sub', text: subParts.join(' | ') }) : null
+      ),
+      el(
+        'td',
+        {},
+        el('span', { class: 'tech-wire-source', text: item.source || 'BooByte Tech Wire' })
+      ),
+      el(
+        'td',
+        {},
+        el(
+          'div',
+          { class: 'tech-wire-actions' },
+          el('a', {
+            class: 'micro-btn tech-wire-discuss',
+            href: discussHref,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: `Open discussion and upvote on boobyte.com/news (${fmtInt(item.upvoteCount)} upvotes, ${fmtInt(item.commentCount)} comments)`,
+            text: '[Discuss / Upvote on boobyte.com/news]',
+          }),
+          el('a', {
+            class: 'micro-btn',
+            href: sourceHref,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: sourceHref,
+            text: '[Source ->]',
+          })
+        )
+      )
+    );
+    tbody.appendChild(tr);
+  }
+
+  body.appendChild(
+    el('div', { class: 'table-wrap' }, el('table', { class: 'data-table tech-wire-table' }, thead, tbody))
+  );
+}
+
 async function updateGrowthStatus(section, item, nextStatus) {
   const res = await apiJson('/api/growth-tracker/item', {
     method: 'POST',
@@ -3230,13 +3508,15 @@ async function setDemoMode(enabled) {
   });
   if (res.ok && res.snapshot) {
     renderAll(res.snapshot);
-    await Promise.all([loadDrafts(), loadGrowthTracker(false)]);
+    await Promise.all([loadDrafts(), loadGrowthTracker(false), loadTechWire(false)]);
     showToast(enabled ? 'Demo Mode active.' : 'Switched back to your live dashboard.');
   }
 }
 
 function wireEvents() {
   $('btnCmdPalette')?.addEventListener('click', () => openCommandPalette());
+  $('btnTechWire')?.addEventListener('click', () => openTechWireView());
+  $('btnTechWireRefresh')?.addEventListener('click', () => loadTechWire(true));
   $('btnClosePalette')?.addEventListener('click', () => closeCommandPalette());
   $('btnShortcuts')?.addEventListener('click', () => openShortcutsModal());
   $('btnCloseShortcuts')?.addEventListener('click', () => closeShortcutsModal());
@@ -3568,7 +3848,7 @@ function wireEvents() {
         state.onboardingDismissed = true;
         $('onboardingModal').classList.add('hidden');
         showToast('Sources saved. Fetching live stats...');
-        await loadSnapshot(true);
+        await Promise.all([loadSnapshot(true), loadTechWire(false)]);
       } else {
         showToast(res.error || 'Could not save config.', true);
       }
@@ -3923,6 +4203,9 @@ function wireEvents() {
     } else if (k === '5') {
       ev.preventDefault();
       jumpToSection('inboxPanel');
+    } else if (k === 'w') {
+      ev.preventDefault();
+      openTechWireView();
     } else if (k === 't') {
       ev.preventDefault();
       cycleTheme();
@@ -3973,6 +4256,11 @@ async function init() {
     state.dataDir = cfgRes.dataDir || '';
   }
   await Promise.all([loadSnapshot(false), loadDrafts(), loadGrowthTracker(false)]);
+  if (state.demoMode || !state.snapshot?.needsOnboarding) {
+    await loadTechWire(false);
+  } else {
+    renderTechWire();
+  }
 }
 
 init();

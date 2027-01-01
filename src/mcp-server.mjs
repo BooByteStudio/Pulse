@@ -9,6 +9,7 @@ import { buildDemoDrafts, createDraftStore } from './drafts.mjs';
 import { buildDemoGrowthTracker, createGrowthTrackerStore } from './growth-tracker.mjs';
 import { decodeCommonHtmlEntities, redactOtpCodes, stripInvisibleChars } from './providers/gmail.mjs';
 import { PULSE_VERSION, buildRuntimeTelemetry, collectSnapshot } from './pulse-engine.mjs';
+import { TECH_WIRE_CATEGORIES, createTechWireStore } from './tech-wire.mjs';
 
 export const MCP_SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 export const MCP_DEFAULT_PROTOCOL_VERSION = '2024-11-05';
@@ -117,6 +118,29 @@ export const MCP_TOOLS = Object.freeze([
     },
     annotations: READ_ONLY_ANNOTATIONS,
   },
+  {
+    name: 'pulse_get_tech_wire',
+    description:
+      'Read-only BooByte AI Tech Wire feed (updated twice daily from boobyte.com/news): top AI benchmarks, coding-agent leaderboards, local-AI hardware telemetry, and model releases with score, upvoteCount, commentCount, discussUrl, externalUrl, and whyItMatters.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: {
+          type: 'string',
+          enum: ['all', 'benchmarks', 'coding-agents', 'local-ai', 'models', 'hardware', 'devtools'],
+          description: 'Optional category filter (default "all").',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 45,
+          description: 'Maximum Tech Wire items returned (1 to 45, default 20).',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
 ]);
 
 const FORBIDDEN_SECRET_KEY_RE =
@@ -199,7 +223,23 @@ export const DEFAULT_ALLOWED_URL_HOSTS = Object.freeze([
   'alternativeto.net',
   'saashub.com',
   'www.saashub.com',
+  'huggingface.co',
+  'www.huggingface.co',
+  'arxiv.org',
+  'export.arxiv.org',
+  'developer.nvidia.com',
+  'ollama.com',
+  'lmstudio.ai',
+  'lmarena.ai',
+  'artificialanalysis.ai',
+  'simonwillison.net',
+  'river.ai',
+  'developers.cloudflare.com',
+  'blog.cloudflare.com',
 ]);
+
+const KNOWN_CLICK_TRACKER_HOST_RE =
+  /(?:^|\.)(?:sendgrid\.net|awstrack\.me|pstmrk\.it|mailgun\.org|mailgun\.net|mandrillapp\.com|list-manage\.com|customeriomail\.com|trk\.klclick\d*\.com)$/i;
 
 function safeDecodeUri(raw, passes = 2) {
   let out = String(raw || '');
@@ -314,12 +354,12 @@ export function scrubSensitiveText(text, contextHint = '', { allowedUrlHosts = D
   return out;
 }
 
-export function sanitizeMcpPayload(value, contextHint = '') {
+export function sanitizeMcpPayload(value, contextHint = '', options = {}) {
   if (value === null || value === undefined) return value;
-  if (typeof value === 'string') return scrubSensitiveText(value, contextHint);
+  if (typeof value === 'string') return scrubSensitiveText(value, contextHint, options);
   if (typeof value !== 'object') return value;
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeMcpPayload(item, contextHint));
+    return value.map((item) => sanitizeMcpPayload(item, contextHint, options));
   }
 
   const nextHint =
@@ -329,7 +369,7 @@ export function sanitizeMcpPayload(value, contextHint = '') {
   const out = {};
   for (const [k, v] of Object.entries(value)) {
     if (FORBIDDEN_SECRET_KEY_RE.test(k)) continue;
-    out[k] = sanitizeMcpPayload(v, nextHint);
+    out[k] = sanitizeMcpPayload(v, nextHint, options);
   }
   return out;
 }
@@ -393,10 +433,12 @@ export function createMcpDispatcher({
   loopbackFetch = probeLoopbackJson,
   collectFn = collectSnapshot,
   growthHttp = undefined,
+  techWireHttp = undefined,
 } = {}) {
   const resolvedStore = store || createConfigStore();
   const draftStore = createDraftStore(resolvedStore.draftsPath);
   const growthStore = createGrowthTrackerStore(resolvedStore.growthTrackerPath, resolvedStore.growthCachePath);
+  const techWireStore = createTechWireStore(resolvedStore.techWireCachePath);
 
   async function loadSnapshot({ refresh = false, demo = false } = {}) {
     const useDemo = Boolean(demoMode || demo);
@@ -518,6 +560,71 @@ export function createMcpDispatcher({
     return { ok: true, readOnly: true, demoMode: false, source: 'in-process', ...listed };
   }
 
+  async function loadTechWire({ category = 'all', limit = 20 } = {}) {
+    const cleanCat = String(category || 'all').trim().toLowerCase();
+    const maxItems = Math.max(1, Math.min(45, Math.floor(Number(limit) || 20)));
+
+    let wire = null;
+    if (!demoMode) {
+      const qs = new URLSearchParams({
+        category: cleanCat,
+        limit: String(maxItems),
+      }).toString();
+      const live = await loopbackFetch({ port, reqPath: `/api/tech-wire?${qs}`, timeoutMs: 2500 });
+      if (live?.ok && live.json?.ok) {
+        wire = { ...live.json, source: 'loopback' };
+      }
+    }
+
+    if (!wire) {
+      const collected = await techWireStore.collect({
+        category: cleanCat,
+        limit: maxItems,
+        force: false,
+        demoMode: Boolean(demoMode),
+        ...(techWireHttp ? { http: techWireHttp } : {}),
+      });
+      wire = {
+        ...collected,
+        source: demoMode && collected.cacheStatus === 'demo_fixture' ? 'in-process-demo' : 'in-process',
+      };
+    }
+
+    const rawItems = Array.isArray(wire.items) ? wire.items.slice(0, maxItems) : [];
+    return {
+      ok: true,
+      readOnly: true,
+      piiFree: true,
+      otpScrubbed: true,
+      demoMode: Boolean(wire.demoMode),
+      source: wire.source || 'in-process',
+      sourceUrl: 'https://boobyte.com/news',
+      cadence: wire.cadence || 'twice_daily_0600_1800_cst',
+      lastScrapeAt: wire.lastScrapeAt || '',
+      checkedAt: wire.checkedAt || new Date().toISOString(),
+      cacheStatus: wire.cacheStatus || 'live',
+      offlineFallback: Boolean(wire.offlineFallback),
+      filter: { category: cleanCat, limit: maxItems },
+      count: rawItems.length,
+      totalAvailable: Number(wire.totalAvailable ?? rawItems.length),
+      categoryCounts: wire.categoryCounts || {},
+      items: rawItems.map((it) => ({
+        slug: String(it.slug || ''),
+        title: String(it.title || ''),
+        category: String(it.category || 'devtools'),
+        source: String(it.source || 'BooByte Tech Wire'),
+        score: Number(it.score || 0),
+        upvoteCount: Number(it.upvoteCount || 0),
+        commentCount: Number(it.commentCount || 0),
+        discussUrl: String(it.discussUrl || 'https://boobyte.com/news'),
+        externalUrl: String(it.externalUrl || it.discussUrl || 'https://boobyte.com/news'),
+        whyItMatters: String(it.whyItMatters || ''),
+        engagementLabel: String(it.engagementLabel || ''),
+        publishedAt: String(it.publishedAt || ''),
+      })),
+    };
+  }
+
   async function callTool(name, args = {}) {
     const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
     let payload;
@@ -566,6 +673,68 @@ export function createMcpDispatcher({
       payload = await loadGrowth();
     } else if (name === 'pulse_get_drafts') {
       payload = await loadDrafts();
+    } else if (name === 'pulse_get_tech_wire') {
+      for (const k of Object.keys(safeArgs)) {
+        if (k !== 'category' && k !== 'limit') {
+          const err = new Error('Unexpected argument for pulse_get_tech_wire');
+          err.code = -32602;
+          throw err;
+        }
+      }
+      const allowedCats = ['all', ...TECH_WIRE_CATEGORIES];
+      if (
+        safeArgs.category !== undefined &&
+        (typeof safeArgs.category !== 'string' || !allowedCats.includes(safeArgs.category.trim().toLowerCase()))
+      ) {
+        const err = new Error(
+          'Invalid category: must be one of all, benchmarks, coding-agents, local-ai, models, hardware, or devtools'
+        );
+        err.code = -32602;
+        throw err;
+      }
+      if (
+        safeArgs.limit !== undefined &&
+        (typeof safeArgs.limit !== 'number' ||
+          !Number.isInteger(safeArgs.limit) ||
+          safeArgs.limit < 1 ||
+          safeArgs.limit > 45)
+      ) {
+        const err = new Error('Invalid limit: must be an integer between 1 and 45');
+        err.code = -32602;
+        throw err;
+      }
+      payload = await loadTechWire({
+        category: safeArgs.category ? safeArgs.category.trim().toLowerCase() : 'all',
+        limit: safeArgs.limit ?? 20,
+      });
+      const extraHosts = [];
+      for (const item of payload.items || []) {
+        try {
+          const parsed = new URL(item.externalUrl);
+          const host = parsed.hostname.toLowerCase();
+          if (
+            (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+            !KNOWN_CLICK_TRACKER_HOST_RE.test(host)
+          ) {
+            extraHosts.push(host);
+          }
+        } catch {
+          // Ignore malformed URLs; classifyUrl will block them
+        }
+      }
+      const sanitized = sanitizeMcpPayload(payload, '', {
+        allowedUrlHosts: [...DEFAULT_ALLOWED_URL_HOSTS, ...extraHosts],
+      });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(sanitized, null, 2),
+          },
+        ],
+        structuredContent: sanitized,
+        isError: false,
+      };
     } else {
       return null;
     }
@@ -688,8 +857,9 @@ export function startStdioMcpServer({
   loopbackFetch = probeLoopbackJson,
   collectFn = collectSnapshot,
   growthHttp = undefined,
+  techWireHttp = undefined,
 } = {}) {
-  const dispatcher = createMcpDispatcher({ port, store, demoMode, loopbackFetch, collectFn, growthHttp });
+  const dispatcher = createMcpDispatcher({ port, store, demoMode, loopbackFetch, collectFn, growthHttp, techWireHttp });
   let buffer = Buffer.alloc(0);
   let usesContentLength = false;
   let queue = Promise.resolve();
