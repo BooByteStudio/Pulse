@@ -3208,3 +3208,94 @@ test('zero-friction UX: responsive overflow guards, WCAG light contrast, boobyte
   assert.equal(sec.includes('Cross-Origin-Resource-Policy: same-origin'), true);
   assert.equal(sec.includes('OTP_LEAK_COUNT=0'), true);
 });
+
+test('gmail classifier routes NextGen Tools / PH vote-ring / cold launch promos to NOISE and separates Mercury promos from real P0 banking alerts', () => {
+  // 1. Live 2027-01-01 PH vote-ring & directory promo spam must route to NOISE (never P2 Self-Serve Key / Billing)
+  const robNextGen = classifySupportEmail({
+    from: '"Rob @ NextGen Tools" <robertg@connect.nxgntools.com>',
+    to: 'support@boobyte.com',
+    subject: 'threw an upvote at BooByte Pulse',
+    snippet: "Hey, upvoted BooByte Pulse on Product Hunt. hope it helps a little. if you're still looking for places to get in front of users",
+    labelIds: ['CATEGORY_PROMOTIONS'],
+  });
+  assert.equal(robNextGen.priority, 'NOISE');
+  assert.equal(robNextGen.category, 'PH Vote-Ring / Launch Spam');
+
+  const buyUpvotes = classifySupportEmail({
+    from: 'Growth Team <hi@upvote.site>',
+    to: 'support@boobyte.com',
+    subject: 'Buy upvotes to boost your Product Hunt launch',
+    snippet: 'Fast upvote packages available today',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(buyUpvotes.priority, 'NOISE');
+  assert.equal(buyUpvotes.category, 'PH Vote-Ring / Launch Spam');
+
+  const phDirectoryPitch = classifySupportEmail({
+    from: 'Niklas at Techbasedirectory <niklas@techbasedirectory.com>',
+    to: 'support@boobyte.com',
+    subject: 'Product Hunt Listing Inquiry',
+    snippet: 'Hello Team, Congrats on the Product Hunt launch! I came across your product today and think it would be a fantastic fit',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(phDirectoryPitch.priority, 'NOISE');
+
+  // 2. Mercury promotional / welcome_series newsletters (even mentioning IO credit card) -> NOISE
+  const mercuryWelcome = classifySupportEmail({
+    from: 'Mercury <hello@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Welcome to Mercury: explore the IO credit card',
+    snippet: 'welcome_series: simplify your finances and earn yield with Mercury Treasury',
+    labelIds: ['CATEGORY_PROMOTIONS'],
+  });
+  assert.equal(mercuryWelcome.priority, 'NOISE');
+  assert.equal(mercuryWelcome.category, 'Promotions');
+
+  const mercuryPromoInbox = classifySupportEmail({
+    from: 'Mercury <no-reply@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Getting started with Mercury perks and monthly roundup',
+    snippet: 'Get more out of Mercury with our founder digest',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(mercuryPromoInbox.priority, 'NOISE');
+  assert.equal(mercuryPromoInbox.category, 'Promotions');
+
+  // 3. Real Mercury transactional / Financial Connections / wire / card / KYC / security notices MUST stay P0
+  const mercuryFinConn = classifySupportEmail({
+    from: 'Mercury <hello@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Stripe Financial Connections successfully connected',
+    snippet: 'The Mercury account for BooByte LLC is now connected to Stripe',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(mercuryFinConn.priority, 'P0');
+  assert.equal(mercuryFinConn.category, 'Mercury Banking / KYC');
+
+  const mercuryFinConnPromoLabel = classifySupportEmail({
+    from: 'Mercury <hello@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Stripe Financial Connections successfully connected',
+    snippet: 'Account connected via Financial Connections',
+    labelIds: ['CATEGORY_PROMOTIONS'],
+  });
+  assert.equal(mercuryFinConnPromoLabel.priority, 'P0');
+
+  const mercuryWire = classifySupportEmail({
+    from: 'Mercury <hello@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Incoming wire transfer received',
+    snippet: 'A wire transfer was credited to your checking account',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(mercuryWire.priority, 'P0');
+
+  const mercuryCardDeclined = classifySupportEmail({
+    from: 'Mercury <alerts@mercury.com>',
+    to: 'support@boobyte.com',
+    subject: 'Card declined security alert',
+    snippet: 'An unauthorized card transaction was blocked on your Mercury account',
+    labelIds: ['CATEGORY_PROMOTIONS'],
+  });
+  assert.equal(mercuryCardDeclined.priority, 'P0');
+});

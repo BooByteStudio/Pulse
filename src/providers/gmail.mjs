@@ -173,9 +173,9 @@ const P0_RULES = [
 const STRIPE_DOMAIN_RE = /(?:@stripe\.com|stripe\.com)/i;
 const MERCURY_DOMAIN_RE = /(?:@mercury\.com|mercury\.com)/i;
 const MERCURY_URGENT_RE =
-  /(?:\bkyc\b|identity\s+verification|beneficial\s+owner|payout\s+paused|account\s+hold|account\s+(?:locked|restricted|frozen|suspended)|unauthorized|security\s+alert|wire\s+transfer|ach\s+(?:return|failed|rejected)|card\s+declined|dispute|chargeback|action\s+required|verify\s+your\s+(?:account|identity)|tax\s+document|\b1099\b)/i;
+  /(?:\bkyc\b|identity\s+verification|beneficial\s+owner|financial\s+connections|successfully\s+connected|linked\s+account|payout\s+paused|account\s+hold|account\s+(?:locked|restricted|frozen|suspended)|unauthorized|security\s+alert|wire\s+transfer|(?:incoming|outgoing)\s+(?:wire|transfer)|ach\s+(?:return|failed|rejected|transfer|debit|credit)|card\s+(?:declined|frozen|locked|transaction|charge|fraud)|dispute|chargeback|action\s+required|verify\s+your\s+(?:account|identity)|tax\s+document|\b1099\b|\bw-?9\b)/i;
 const MERCURY_PROMO_RE =
-  /(?:pay\s+and\s+get\s+paid\s+in\s+one\s+place|welcome_series|simplify\s+your\s+finances|earn\s+yield|mercury\s+treasury|meet\s+mercury|get\s+more\s+out\s+of\s+mercury)/i;
+  /(?:pay\s+and\s+get\s+paid\s+in\s+one\s+place|welcome_series|welcome\s+to\s+mercury|get(?:ting)?\s+started\s+with\s+mercury|simplify\s+your\s+finances|earn\s+yield|mercury\s+treasury|meet\s+mercury|get\s+more\s+out\s+of\s+mercury|mercury\s+perks|mercury\s+raise|io\s+credit\s+card|mercury\s+digest|monthly\s+roundup|discover\s+mercury)/i;
 const ROUTINE_MARKETING_RE = /(?:monthly\s+digest|webinar|newsletter|product\s+updates|upcoming\s+event|join\s+us\s+at|save\s+your\s+seat)/i;
 
 const P1_CI_FAILURE_RE = /(?:\bRun\s+failed:|workflow\s+(?:run\s+)?failed|\bci\b.*\bfailed\b|all\s+jobs\s+have\s+failed)/i;
@@ -220,11 +220,11 @@ const NOISE_RULES = [
   { tag: 'Automated Bot', re: /(?:microsoft-github-policy-service\[bot\]|\bmsftbot\b|noreply@github\.com(?=.*automated))/i },
   {
     tag: 'PH Vote-Ring / Launch Spam',
-    re: /(?:@upvote\.site|upvote\.site|@launchpact\.io|launchpact\.io|@peerpushhq\.com|peerpushhq\.com|\bpeerpush\b|ranking\s+momentum\s+on\s+product\s+hunt|founders?\s+could\s+upvote|upvote\s+network|buy\s+upvotes?|paid\s+upvotes?|upvote\s+exchange|mutual\s+upvote|just\s+upvoted\s+your\s+launch|upvoted\s+your\s+launch|boost\s+your\s+product\s+hunt|guaranteed\s+top\s+\d+\s+on\s+product\s+hunt|product\s+hunt\s+(?:launch\s+boost|ranking\s+service|hunter\s+package))/i,
+    re: /(?:@upvote\.site|upvote\.site|@launchpact\.io|launchpact\.io|@peerpushhq\.com|peerpushhq\.com|\bpeerpush\b|connect\.nxgntools\.com|@nxgntools\.com|\bnxgntools\.com\b|threw\s+an\s+upvote|upvoted\s+[^\r\n.]{1,60}\s+on\s+product\s+hunt|product\s+hunt\s+listing\s+inquiry|ranking\s+momentum\s+on\s+product\s+hunt|founders?\s+could\s+upvote|upvote\s+network|buy\s+upvotes?|paid\s+upvotes?|upvote\s+exchange|mutual\s+upvote|just\s+upvoted\s+your\s+launch|upvoted\s+your\s+launch|boost\s+your\s+product\s+hunt|guaranteed\s+top\s+\d+\s+on\s+product\s+hunt|product\s+hunt\s+(?:launch\s+boost|ranking\s+service|hunter\s+package))/i,
   },
   {
     tag: 'Cold Pitch / Spam',
-    re: /(?:guest\s+post|backlink\s+exchange|seo\s+agency|link\s+building|rank\s+#1\s+on\s+google|crypto\s+airdrop|guaranteed\s+traffic|boost\s+your\s+domain\s+authority|search\s+intents?\s+around|\bright\s+person\s*\?|explained\s+in\s+\d+\s+seconds|explainer\s+video|quick\s+question\s+about\s+your\s+launch|(?:saw\s+your\s+launch|congrats\s+on\s+(?:the|your)\s+(?:product\s+hunt\s+)?launch|saw\s+you\s+launched\s+on\s+product\s+hunt)(?=.*(?:book\s+a\s+call|calendar|growth|seo|promote|boost|agency|sponsors?|collab|video|demo)))/i,
+    re: /(?:guest\s+post|backlink\s+exchange|seo\s+agency|link\s+building|rank\s+#1\s+on\s+google|crypto\s+airdrop|guaranteed\s+traffic|boost\s+your\s+domain\s+authority|search\s+intents?\s+around|\bright\s+person\s*\?|explained\s+in\s+\d+\s+seconds|explainer\s+video|quick\s+question\s+about\s+your\s+launch|(?:saw\s+your\s+launch|congrats\s+on\s+(?:the|your)\s+(?:product\s+hunt\s+)?launch|saw\s+you\s+launched\s+on\s+product\s+hunt)(?=[\s\S]*(?:book\s+a\s+call|calendar|growth|seo|promote|boost|agency|sponsors?|collab|video|demo|directory|listing|fantastic\s+fit|get\s+in\s+front\s+of)))/i,
   },
 ];
 
@@ -255,6 +255,22 @@ export function detectGmailFolder(labelIds = []) {
 export function classifySupportEmail({ from = '', to = '', subject = '', snippet = '', labelIds = [] } = {}) {
   const haystack = `${from}\n${to}\n${subject}\n${snippet}`;
   const folder = detectGmailFolder(labelIds);
+
+  // 0. Mercury promotional/welcome newsletters (CATEGORY_PROMOTIONS or welcome_series marketing) -> NOISE
+  //    ONLY when zero urgent banking/KYC/Financial Connections/wire/card/security/dispute signals are present.
+  if (MERCURY_DOMAIN_RE.test(from)) {
+    const isPromo =
+      (folder === 'PROMOTIONS' || ROUTINE_MARKETING_RE.test(haystack) || MERCURY_PROMO_RE.test(haystack)) &&
+      !MERCURY_URGENT_RE.test(haystack);
+    if (isPromo) {
+      return {
+        priority: 'NOISE',
+        priorityLabel: 'Noise / Archive',
+        category: 'Promotions',
+        folder,
+      };
+    }
+  }
 
   // 1. Mandatory P0 Escalation Overrides (first match wins, even over P1/P2)
   if (P0_ESCALATION_OVERRIDE_RE.test(haystack)) {
