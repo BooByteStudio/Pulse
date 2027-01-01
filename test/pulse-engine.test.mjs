@@ -8,7 +8,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { createConfigStore, sanitizeConfig } from '../src/config-store.mjs';
+import {
+  createConfigStore,
+  isEncryptedJsonEnvelope,
+  readEncryptedJson,
+  sanitizeConfig,
+  writeEncryptedJson,
+} from '../src/config-store.mjs';
 import { buildDemoSnapshot } from '../src/demo-data.mjs';
 import {
   OFFICIAL_BRAND_SLOGAN,
@@ -30,7 +36,10 @@ import {
   DEFAULT_GITHUB_TIMEOUT_MS,
   collectSnapshot,
   createSnapshotCacheController,
+  loadSnapshotCache,
+  loadState,
   replyToOfficialComment,
+  saveSnapshotCache,
   saveState,
 } from '../src/pulse-engine.mjs';
 import { analyzeFunnelIntegrity, fetchCustomFunnel } from '../src/providers/custom-funnel.mjs';
@@ -3871,4 +3880,226 @@ test('Precision Instrument Tech Wire UI ([W] hotkey, Ctrl+K command, [?] shortcu
 
   assert.equal(sanitizeTechWireText('A \u2014 B \u2013 2026\u20132027').includes('\u2014'), false);
   assert.equal(buildDemoTechWireFixture().length, 6);
+});
+
+test('AES-256-GCM at-rest encryption protects state, snapshot, GitHub, drafts, growth, and Tech Wire disk files while keeping inbox ephemeral in RAM and auto-migrating legacy plaintext', async () => {
+  const dir = makeTempDir('boobyte-pulse-at-rest-');
+  try {
+    const store = createConfigStore(dir);
+
+    // 1. writeEncryptedJson / readEncryptedJson round-trip + tamper auth-tag rejection + legacy plaintext auto-migration
+    const legacyPath = path.join(dir, 'legacy-plain.json');
+    fs.writeFileSync(legacyPath, JSON.stringify({ marker: 'LEGACY_PLAIN_SECRET_MARKER_42', count: 7 }), 'utf8');
+    const migratedVal = readEncryptedJson(legacyPath, null, { keyDir: dir });
+    assert.deepEqual(migratedVal, { marker: 'LEGACY_PLAIN_SECRET_MARKER_42', count: 7 });
+
+    const migratedBytes = fs.readFileSync(legacyPath, 'utf8');
+    assert.equal(migratedBytes.includes('LEGACY_PLAIN_SECRET_MARKER_42'), false, 'Legacy plaintext must be re-encrypted on disk');
+    const migratedEnv = JSON.parse(migratedBytes);
+    assert.equal(isEncryptedJsonEnvelope(migratedEnv), true);
+    assert.equal(Buffer.from(migratedEnv.iv, 'base64').length, 12);
+    assert.equal(Buffer.from(migratedEnv.tag, 'base64').length, 16);
+
+    // Tampered ciphertext must fail GCM auth tag verification cleanly and return fallback
+    const tamperedPath = path.join(dir, 'tampered.json');
+    writeEncryptedJson(tamperedPath, { ok: true, val: 'TOP_SECRET' }, { keyDir: dir });
+    const envObj = JSON.parse(fs.readFileSync(tamperedPath, 'utf8'));
+    const badCt = Buffer.from(envObj.ciphertext, 'base64');
+    badCt[0] ^= 0xff;
+    envObj.ciphertext = badCt.toString('base64');
+    fs.writeFileSync(tamperedPath, JSON.stringify(envObj), 'utf8');
+    assert.equal(readEncryptedJson(tamperedPath, 'FALLBACK_ON_TAMPER', { keyDir: dir }), 'FALLBACK_ON_TAMPER');
+
+    // 2. state.json + snapshot-cache.json: encrypted at rest AND ephemeral inbox/comments stripped from disk snapshot
+    const snapWithEphemeralInbox = {
+      ...buildDemoSnapshot('1.1.1'),
+      demoMode: false,
+      brandName: 'CONFIDENTIAL_STUDIO_METRIC_CANARY',
+      comments: [
+        { uid: 'youtube:c1', id: 'c1', platform: 'youtube', author: 'Alice', text: 'EPHEMERAL_SOCIAL_COMMENT_BODY_999' },
+      ],
+      platforms: {
+        ...buildDemoSnapshot('1.1.1').platforms,
+        youtube: {
+          ...buildDemoSnapshot('1.1.1').platforms.youtube,
+          comments: [{ uid: 'youtube:c1', text: 'EPHEMERAL_YT_COMMENT_BODY_999' }],
+          heldComments: [{ id: 'h1', text: 'EPHEMERAL_YT_HELD_BODY_999' }],
+        },
+      },
+      supportInbox: {
+        ok: true,
+        readOnly: true,
+        gmailConfigured: true,
+        youtubeHeldAuthorized: true,
+        youtubeHeldStatus: 'ok',
+        counts: { total: 1, p0: 0, p1: 1, p2: 0, noise: 0, gmailTotal: 1, youtubeHeld: 0, spam: 0, promotions: 0, unread: 1 },
+        items: [
+          {
+            id: 'msg-475',
+            priority: 'P1',
+            from: '0xnr <notifications@github.com>',
+            subject: 'EPHEMERAL_GMAIL_SUBJECT_SECRET_475',
+            snippet: 'EPHEMERAL_GMAIL_SNIPPET_SECRET_475',
+          },
+        ],
+      },
+    };
+
+    saveState(snapWithEphemeralInbox, store.statePath);
+    saveSnapshotCache(snapWithEphemeralInbox, store.snapshotCachePath);
+
+    const loadedState = loadState(store.statePath);
+    assert.equal(loadedState.seenCommentIds.includes('youtube:c1'), true);
+    const loadedSnapEntry = loadSnapshotCache(store.snapshotCachePath);
+    assert.equal(loadedSnapEntry.snapshot.brandName, 'CONFIDENTIAL_STUDIO_METRIC_CANARY');
+    // Ephemeral inbox and social comments must NEVER be stored even inside the encrypted snapshot-cache.json payload
+    assert.deepEqual(loadedSnapEntry.snapshot.comments, []);
+    assert.deepEqual(loadedSnapEntry.snapshot.supportInbox.items, []);
+    assert.equal(loadedSnapEntry.snapshot.supportInbox.gmailConfigured, true);
+    assert.equal(loadedSnapEntry.snapshot.supportInbox.ephemeralRamOnly, true);
+    assert.deepEqual(loadedSnapEntry.snapshot.platforms.youtube.comments, []);
+    assert.deepEqual(loadedSnapEntry.snapshot.platforms.youtube.heldComments, []);
+
+    // 3. github-cache.json encrypted at rest
+    await fetchGitHub(
+      { github: { owner: 'EncryptedOrgCanary', repos: ['SecretRepoMetricCanary'], crawlerHitsPerAsset: 3 } },
+      {},
+      {
+        cacheFile: store.githubCachePath,
+        http: async (url) => {
+          if (url.endsWith('/users/EncryptedOrgCanary')) {
+            return { ok: true, status: 200, headers: { etag: '"e1"' }, json: { followers: 77 } };
+          }
+          if (url.includes('/repos/EncryptedOrgCanary/SecretRepoMetricCanary/releases')) {
+            return {
+              ok: true,
+              status: 200,
+              headers: { etag: '"e2"' },
+              json: [{ tag_name: 'v1.0.0', assets: [{ name: 'SecretApp-1.0.0.exe', download_count: 55 }] }],
+            };
+          }
+          if (url.includes('/repos/EncryptedOrgCanary/SecretRepoMetricCanary')) {
+            return {
+              ok: true,
+              status: 200,
+              headers: { etag: '"e3"' },
+              json: { name: 'SecretRepoMetricCanary', stargazers_count: 88, forks_count: 4, open_issues_count: 1 },
+            };
+          }
+          return { ok: false, status: 404, headers: {}, json: {} };
+        },
+      }
+    );
+
+    // 4. drafts.json encrypted at rest
+    const draftStore = createDraftStore(store.draftsPath);
+    draftStore.createDraft({
+      title: 'UNPUBLISHED_SECRET_LAUNCH_DRAFT_CANARY',
+      caption: 'Private pre-embargo release notes.',
+      platforms: ['youtube', 'x'],
+    });
+    assert.equal(draftStore.listDrafts().drafts[0].title, 'UNPUBLISHED_SECRET_LAUNCH_DRAFT_CANARY');
+
+    // 5. growth-tracker.json & growth-cache.json encrypted at rest
+    const growthStore = createGrowthTrackerStore(store.growthTrackerPath, store.growthCachePath);
+    growthStore.upsertItem({
+      section: 'outreach',
+      item: { name: 'PRIVATE_OUTREACH_CREATOR_CANARY', wave: 'Wave Secret', status: 'sent' },
+    });
+    await growthStore.collect({
+      http: async () => ({ ok: true, status: 200, json: {} }),
+      force: true,
+    });
+
+    // 6. tech-wire-cache.json encrypted at rest
+    const wireStore = createTechWireStore(store.techWireCachePath);
+    await wireStore.collect({
+      http: async () => ({
+        ok: true,
+        status: 200,
+        json: {
+          ok: true,
+          items: [
+            {
+              slug: 'encrypted-wire-canary',
+              title: 'ENCRYPTED_TECH_WIRE_HEADLINE_CANARY',
+              category: 'benchmarks',
+              source: 'BooByte Lab',
+              score: 150,
+              externalUrl: 'https://boobyte.com/news',
+              whyItMatters: 'Encrypted disk cache verification.',
+            },
+          ],
+        },
+      }),
+    });
+
+    // Verify EVERY single cache/state/drafts/growth file on disk is a strict AES-256-GCM ciphertext envelope with ZERO plaintext canary bytes!
+    const encryptedFiles = [
+      store.statePath,
+      store.snapshotCachePath,
+      store.githubCachePath,
+      store.draftsPath,
+      store.growthTrackerPath,
+      store.growthCachePath,
+      store.techWireCachePath,
+    ];
+    const forbiddenPlaintextCanaries = [
+      'CONFIDENTIAL_STUDIO_METRIC_CANARY',
+      'EPHEMERAL_GMAIL_SUBJECT_SECRET_475',
+      'EPHEMERAL_GMAIL_SNIPPET_SECRET_475',
+      'EPHEMERAL_SOCIAL_COMMENT_BODY_999',
+      'EncryptedOrgCanary',
+      'SecretRepoMetricCanary',
+      'UNPUBLISHED_SECRET_LAUNCH_DRAFT_CANARY',
+      'PRIVATE_OUTREACH_CREATOR_CANARY',
+      'ENCRYPTED_TECH_WIRE_HEADLINE_CANARY',
+    ];
+
+    for (const fp of encryptedFiles) {
+      assert.equal(fs.existsSync(fp), true, `Expected encrypted file to exist: ${path.basename(fp)}`);
+      const rawDisk = fs.readFileSync(fp, 'utf8');
+      const env = JSON.parse(rawDisk);
+      assert.equal(isEncryptedJsonEnvelope(env), true, `${path.basename(fp)} must be an AES-256-GCM envelope`);
+      for (const canary of forbiddenPlaintextCanaries) {
+        assert.equal(
+          rawDisk.includes(canary),
+          false,
+          `${path.basename(fp)} leaked plaintext canary "${canary}" on disk`
+        );
+      }
+    }
+
+    // 7. README.md documents ## Local Encryption & At-Rest Storage Architecture (anchor #local-encryption--at-rest-storage-architecture)
+    const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+    assert.equal(readme.includes('## Local Encryption & At-Rest Storage Architecture'), true);
+    assert.equal(readme.includes('`snapshot-cache.json`'), true);
+    assert.equal(readme.includes('`github-cache.json`'), true);
+    assert.equal(readme.includes('`tech-wire-cache.json`'), true);
+    assert.equal(readme.includes('Ephemeral in-memory RAM only'), true);
+    assert.equal(/[\u2013\u2014]/.test(readme), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('gmail classifier promotes human GitHub PR & maintainer reviews (e.g. oxnr/awesome-analytics PR #475) to P1 while keeping [bot] PR checks as NOISE', () => {
+  const oxnrReview = classifySupportEmail({
+    from: '0xnr <notifications@github.com>',
+    to: 'BooByteStudio <noreply@github.com>',
+    subject: 'Re: [oxnr/awesome-analytics] Add BooByte Pulse to Analytics dashboards (PR #475)',
+    snippet: 'Thanks for the Pulse submission. The README documents an encrypted settings vault.',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(oxnrReview.priority, 'P1');
+  assert.equal(oxnrReview.category, 'GitHub PR / Maintainer Review');
+
+  const botPrComment = classifySupportEmail({
+    from: 'github-actions[bot] <notifications@github.com>',
+    to: 'BooByteStudio <noreply@github.com>',
+    subject: 'Re: [oxnr/awesome-analytics] Add BooByte Pulse to Analytics dashboards (PR #475)',
+    snippet: 'Automated lint check passed.',
+    labelIds: ['INBOX'],
+  });
+  assert.equal(botPrComment.priority, 'NOISE');
 });

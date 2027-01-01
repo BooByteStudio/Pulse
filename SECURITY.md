@@ -20,15 +20,18 @@ BooByte Pulse runs as a single-user local server bound strictly to `127.0.0.1`. 
 ## Read-Only MCP Server (`--mcp`) & Deep Scrubber
 
 - **Strict Stdio Purity:** `npx -y boobyte-pulse --mcp` speaks pure JSON-RPC 2.0 over `stdin`/`stdout` with zero startup banners, redirects any `console.*` diagnostics to `stderr`, and handles `SIGINT`/`SIGTERM`/`EPIPE` cleanly without emitting non-JSON-RPC bytes to `stdout`.
-- **Read-Only Surface:** Exposes exactly 5 read-only tools (`readOnlyHint: true`, `destructiveHint: false`, `0` write/mutation tools) with strict JSON Schema validation (`additionalProperties: false`, `-32602` on invalid parameters).
+- **Read-Only Surface:** Exposes exactly 6 read-only tools (`readOnlyHint: true`, `destructiveHint: false`, `0` write/mutation tools) with strict JSON Schema validation (`additionalProperties: false`, `-32602` on invalid parameters).
 - **Recursive Payload Sanitization (`OTP_LEAK_COUNT=0`):** Before returning tool results to an AI agent, Pulse recursively strips forbidden credential keys and runs multi-layer text scrubbing for:
   - Zero-width-character-split and HTML-entity-obfuscated OTPs (`1\u200b2\u200b3\u200b4\u200b5\u200b6`, `1&#8203;2...`), hyphenated/spaced OTPs (`123-456`, `12 34 56`, `1 2 3 4 5 6`), and prefixed codes (`G-123456`, `g-123938`, `OTP-9381`).
   - Default-deny URL allowlisting: strips opaque email click-tracking redirects (SendGrid, AWS SES, Mailgun, Postmark), percent-encoded redirect URLs (`https%3A%2F%2F...`), HTML-entity-obfuscated links, Markdown link wrappers (`[Verify](https://...)`), and open-redirect / verification query parameters (`[REDACTED-VERIFY-LINK]` / `[REDACTED-URL]`).
   - Provider secrets (`ghp_`, `github_pat_`, `EAA...`, `AIza...`, `sk_live_`, `AKIA...`, `xoxb-`, `npm_`, `ya29.`, `1//0...`, PEM private keys), standalone JWTs (`eyJ...`), and Base64 tokens inside query parameters or plain text (`[REDACTED-SECRET]`).
 
-## Credential Storage & Honest Threat Model
+## Local Encryption, At-Rest Caches & Honest Threat Model
 
-- **At-Rest Encryption (`credentials.vault.json`):** Optional API keys and OAuth refresh tokens are encrypted with `AES-256-GCM` inside your OS user-data directory (`%LOCALAPPDATA%\BooBytePulse` on Windows, `~/Library/Application Support/BooBytePulse` on macOS, `~/.config/boobyte-pulse` on Linux).
+- **At-Rest `AES-256-GCM` Encryption Across Vault & Local Caches:**
+  - `credentials.vault.json` (API keys and OAuth refresh tokens), `snapshot-cache.json` (cached aggregate metrics), `github-cache.json` (ETag and rate-limit cache), `state.json` (14-day delta baseline and opaque `seenCommentIds`), `drafts.json` (local post drafts), `growth-tracker.json` & `growth-cache.json` (local distribution tracker and PR/route cache), and `tech-wire-cache.json` (15-minute AI Tech Wire cache) are all encrypted at rest using `AES-256-GCM` (`96-bit` random IV, `128-bit` auth tag) inside `%LOCALAPPDATA%\BooBytePulse` (Windows), `~/Library/Application Support/BooBytePulse` (macOS), or `~/.config/boobyte-pulse` (Linux). Legacy plaintext cache files from earlier installs are transparently re-encrypted in place on read.
+  - **Ephemeral RAM-Only Support & Social Inbox:** Gmail support threads (`gmail.readonly` GET-only), YouTube `heldForReview` moderation comments, and social inbox comment bodies are held strictly in process memory (`0` disk cache files written) and stripped before `snapshot-cache.json` is encrypted to disk.
+  - `pulse.config.json` stores only non-secret public channel handles, repo names, and UI preferences (`0` tokens, `0` metrics, `0` inbox messages).
 - **Master Key Protection (`.vault.key`):**
   - **Windows:** The 256-bit vault key is wrapped using **Windows DPAPI (`CurrentUser` scope)** via `System.Security.Cryptography.ProtectedData` (`dpapi:...`) and restricted to your Windows user SID via `icacls.exe`. Key material is passed over `stdin`/`stdout` (never command-line arguments) and cached in memory while running.
   - **macOS & Linux:** `.vault.key` is created atomically with `0600` owner-only file permissions.

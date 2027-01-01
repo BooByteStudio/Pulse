@@ -1,7 +1,6 @@
-// Zero-dependency BooByte AI Tech Wire client with 15-minute memory + disk fallback cache,
+// Zero-dependency BooByte AI Tech Wire client with 15-minute memory + AES-256-GCM disk fallback cache,
 // X-BooByte-QA header isolation, dash/PII/OTP sanitization, and offline --demo benchmark fixture.
-import fs from 'node:fs';
-import path from 'node:path';
+import { readEncryptedJson, writeEncryptedJson } from './config-store.mjs';
 import { httpRequest, safeNum, safeUrl } from './http-client.mjs';
 import { decodeCommonHtmlEntities, redactOtpCodes, stripInvisibleChars } from './providers/gmail.mjs';
 
@@ -290,46 +289,31 @@ function buildCategoryCounts(items) {
 }
 
 function readDiskCache(cacheFilePath) {
-  try {
-    if (!cacheFilePath || !fs.existsSync(cacheFilePath)) return null;
-    const raw = JSON.parse(fs.readFileSync(cacheFilePath, 'utf8').replace(/^\uFEFF/, ''));
-    if (!raw || !Array.isArray(raw.items) || raw.items.length === 0) return null;
-    const items = raw.items.map((it, idx) => normalizeTechWireItem(it, idx)).filter(Boolean);
-    if (items.length === 0) return null;
-    return {
-      savedAtMs: safeNum(raw.savedAtMs),
-      cadence: sanitizeTechWireText(raw.cadence || 'twice_daily_0600_1800_cst', 80),
-      lastScrapeAt: String(raw.lastScrapeAt || '').slice(0, 40),
-      checkedAt: String(raw.checkedAt || '').slice(0, 40),
-      items,
-    };
-  } catch {
-    return null;
-  }
+  if (!cacheFilePath) return null;
+  const raw = readEncryptedJson(cacheFilePath, null);
+  if (!raw || !Array.isArray(raw.items) || raw.items.length === 0) return null;
+  const items = raw.items.map((it, idx) => normalizeTechWireItem(it, idx)).filter(Boolean);
+  if (items.length === 0) return null;
+  return {
+    savedAtMs: safeNum(raw.savedAtMs),
+    cadence: sanitizeTechWireText(raw.cadence || 'twice_daily_0600_1800_cst', 80),
+    lastScrapeAt: String(raw.lastScrapeAt || '').slice(0, 40),
+    checkedAt: String(raw.checkedAt || '').slice(0, 40),
+    items,
+  };
 }
 
 function writeDiskCache(cacheFilePath, entry) {
   if (!cacheFilePath || !entry || !Array.isArray(entry.items)) return;
   try {
-    fs.mkdirSync(path.dirname(cacheFilePath), { recursive: true });
-    const tmpPath = `${cacheFilePath}.${process.pid}.tmp`;
-    fs.writeFileSync(
-      tmpPath,
-      JSON.stringify(
-        {
-          schemaVersion: 1,
-          savedAtMs: entry.savedAtMs,
-          cadence: entry.cadence,
-          lastScrapeAt: entry.lastScrapeAt,
-          checkedAt: entry.checkedAt,
-          items: entry.items,
-        },
-        null,
-        2
-      ) + '\n',
-      'utf8'
-    );
-    fs.renameSync(tmpPath, cacheFilePath);
+    writeEncryptedJson(cacheFilePath, {
+      schemaVersion: 1,
+      savedAtMs: entry.savedAtMs,
+      cadence: entry.cadence,
+      lastScrapeAt: entry.lastScrapeAt,
+      checkedAt: entry.checkedAt,
+      items: entry.items,
+    });
   } catch {
     // Non-fatal offline/read-only disk fallback
   }

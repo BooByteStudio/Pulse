@@ -3,7 +3,7 @@
 // Website Growth Funnel + Route Health, and Store/Signing Wait-Walls.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
+import { readEncryptedJson, writeEncryptedJson } from './config-store.mjs';
 import { httpRequest, safeNum } from './http-client.mjs';
 import { redactOtpCodes } from './providers/gmail.mjs';
 
@@ -41,13 +41,6 @@ function cleanStrArray(val, maxItems = 12, maxLen = 80) {
     if (out.length >= maxItems) break;
   }
   return out;
-}
-
-function writeFileAtomic(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpPath, filePath);
 }
 
 export function createDefaultGrowthTracker() {
@@ -602,37 +595,28 @@ export function buildDemoGrowthTracker() {
 
 export function createGrowthTrackerStore(trackerPath, cachePath) {
   function loadTracker() {
-    try {
-      if (!trackerPath || !fs.existsSync(trackerPath)) return createDefaultGrowthTracker();
-      const raw = JSON.parse(fs.readFileSync(trackerPath, 'utf8').replace(/^\uFEFF/, ''));
-      return sanitizeGrowthTrackerData(raw);
-    } catch {
-      return createDefaultGrowthTracker();
-    }
+    if (!trackerPath) return createDefaultGrowthTracker();
+    const raw = readEncryptedJson(trackerPath, null);
+    return raw ? sanitizeGrowthTrackerData(raw) : createDefaultGrowthTracker();
   }
 
   function saveTracker(nextData) {
     const clean = sanitizeGrowthTrackerData({ ...nextData, updatedAt: new Date().toISOString() });
-    writeFileAtomic(trackerPath, JSON.stringify(clean, null, 2) + '\n');
+    writeEncryptedJson(trackerPath, clean);
     invalidateCache();
     return clean;
   }
 
   function loadCache() {
-    try {
-      if (!cachePath || !fs.existsSync(cachePath)) return null;
-      const raw = JSON.parse(fs.readFileSync(cachePath, 'utf8').replace(/^\uFEFF/, ''));
-      if (!raw || typeof raw !== 'object') return null;
-      return raw;
-    } catch {
-      return null;
-    }
+    if (!cachePath) return null;
+    const raw = readEncryptedJson(cachePath, null);
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
   }
 
   function saveCache(payload) {
     if (!cachePath) return;
     try {
-      writeFileAtomic(cachePath, JSON.stringify({ savedAtMs: Date.now(), ...payload }, null, 2) + '\n');
+      writeEncryptedJson(cachePath, { savedAtMs: Date.now(), ...payload });
     } catch {
       // Non-fatal
     }

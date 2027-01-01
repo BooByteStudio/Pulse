@@ -23,6 +23,7 @@ export const PRIORITY_GMAIL_QUERY = [
   'from:resend.com',
   'from:npmjs.com',
   'from:youtube.com',
+  'from:notifications@github.com',
   'to:support@boobyte.com',
   'to:licenses@boobyte.com',
   'from:mailer-daemon',
@@ -55,6 +56,7 @@ export const PINNED_PRIORITY_GMAIL_QUERY = [
   '"founding builder"',
   'vibehub',
   'winget-pkgs',
+  'from:notifications@github.com',
   'to:support@boobyte.com',
   'to:licenses@boobyte.com',
 ].join(' OR ');
@@ -207,6 +209,10 @@ const P1_RULES = [
     re: /(?:winget-pkgs|#518987|#518988|#519082|#519270)/i,
   },
   {
+    tag: 'GitHub PR / Maintainer Review',
+    re: /(?:notifications@github\.com|@github\.com)(?=[\s\S]*(?:\((?:PR|Issue)\s*#\d+\)|Re:\s*\[[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\]|#\d+\b|pull\s+request|review\s+from|commented\s+on))/i,
+  },
+  {
     tag: 'Press / Partnership',
     re: /(?:\bpress\b|\bpodcast\b|\binterview\b|bulk\s+license|team\s+license|\benterprise\b|commercial\s+licens|advertising|partnership)/i,
   },
@@ -217,7 +223,10 @@ const P1_RULES = [
 ];
 
 const NOISE_RULES = [
-  { tag: 'Automated Bot', re: /(?:microsoft-github-policy-service\[bot\]|\bmsftbot\b|noreply@github\.com(?=.*automated))/i },
+  {
+    tag: 'Automated Bot',
+    re: /(?:microsoft-github-policy-service\[bot\]|\[bot\](?:@|\s*<|\b)|\bmsftbot\b|noreply@github\.com(?=.*automated))/i,
+  },
   {
     tag: 'PH Vote-Ring / Launch Spam',
     re: /(?:@upvote\.site|upvote\.site|@launchpact\.io|launchpact\.io|@peerpushhq\.com|peerpushhq\.com|\bpeerpush\b|connect\.nxgntools\.com|@nxgntools\.com|\bnxgntools\.com\b|threw\s+an\s+upvote|upvoted\s+[^\r\n.]{1,60}\s+on\s+product\s+hunt|product\s+hunt\s+listing\s+inquiry|ranking\s+momentum\s+on\s+product\s+hunt|founders?\s+could\s+upvote|upvote\s+network|buy\s+upvotes?|paid\s+upvotes?|upvote\s+exchange|mutual\s+upvote|just\s+upvoted\s+your\s+launch|upvoted\s+your\s+launch|boost\s+your\s+product\s+hunt|guaranteed\s+top\s+\d+\s+on\s+product\s+hunt|product\s+hunt\s+(?:launch\s+boost|ranking\s+service|hunter\s+package))/i,

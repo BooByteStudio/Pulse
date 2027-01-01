@@ -1,7 +1,8 @@
-// Local-first Draft Queue & Cross-Platform Post Scheduler (zero cloud storage, atomic disk writes).
+// Local-first Draft Queue & Cross-Platform Post Scheduler (zero cloud storage, AES-256-GCM at rest).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readEncryptedJson, writeEncryptedJson } from './config-store.mjs';
 
 export const DRAFT_STATUSES = ['idea', 'scripted', 'filmed', 'rendered', 'scheduled', 'published'];
 export const DRAFT_PLATFORMS = ['youtube', 'youtube_shorts', 'tiktok', 'instagram_reels', 'facebook_page', 'x'];
@@ -36,13 +37,6 @@ function toSlug(str) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
   return s || 'boobyte-pack-draft';
-}
-
-function writeFileAtomic(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpPath, filePath);
 }
 
 export function sanitizeDraftInput(input = {}, existing = null) {
@@ -431,14 +425,11 @@ function extractVariantDraftsFromPack(packDir, { includeRendered = false } = {})
 
 export function createDraftStore(draftsPath) {
   function readAllRaw() {
-    try {
-      if (!draftsPath || !fs.existsSync(draftsPath)) return [];
-      const parsed = JSON.parse(fs.readFileSync(draftsPath, 'utf8').replace(/^\uFEFF/, ''));
-      const list = Array.isArray(parsed?.drafts) ? parsed.drafts : Array.isArray(parsed) ? parsed : [];
-      return list.filter((d) => d && typeof d === 'object' && typeof d.id === 'string' && d.id.trim());
-    } catch {
-      return [];
-    }
+    if (!draftsPath) return [];
+    const parsed = readEncryptedJson(draftsPath, null);
+    if (!parsed) return [];
+    const list = Array.isArray(parsed?.drafts) ? parsed.drafts : Array.isArray(parsed) ? parsed : [];
+    return list.filter((d) => d && typeof d === 'object' && typeof d.id === 'string' && d.id.trim());
   }
 
   function writeAllRaw(list) {
@@ -447,7 +438,7 @@ export function createDraftStore(draftsPath) {
       updatedAt: new Date().toISOString(),
       drafts: list.slice(0, 200),
     };
-    writeFileAtomic(draftsPath, JSON.stringify(payload, null, 2) + '\n');
+    writeEncryptedJson(draftsPath, payload);
   }
 
   function listDrafts() {

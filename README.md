@@ -156,17 +156,37 @@ To give you the clearest signal possible, Pulse shows both release asset breakdo
 
 ---
 
+## Local Encryption & At-Rest Storage Architecture
+
+All local files live under `%LOCALAPPDATA%\BooBytePulse` (Windows), `~/Library/Application Support/BooBytePulse` (macOS), or `~/.config/boobyte-pulse` (Linux), overridable via `--data-dir` / `BOOBYTE_PULSE_DATA_DIR`.
+
+BooByte Pulse protects **both** API credentials and cached metrics, baselines, drafts, and feed caches at rest with `AES-256-GCM`, while keeping support and social inbox messages strictly ephemeral in RAM (`0` inbox message bodies written to disk):
+
+| Local Path / Resource | At-Rest Storage & Encryption | Contents & Lifecycle |
+| :--- | :--- | :--- |
+| `credentials.vault.json` | **`AES-256-GCM`** (`96-bit` random IV, `128-bit` auth tag) + OS ACL (`icacls` / `0600`) | Optional API keys and OAuth refresh tokens (`GET /api/credentials` returns boolean presence flags only; raw secrets never leave the vault over HTTP) |
+| `snapshot-cache.json` | **`AES-256-GCM`** (`96-bit` random IV, `128-bit` auth tag) + OS ACL (`icacls` / `0600`) | Cached aggregate release, package, funnel, and channel metrics (inbox emails and social comment bodies are stripped before disk encryption; legacy plaintext caches auto-migrate in place) |
+| `github-cache.json` | **`AES-256-GCM`** (`96-bit` random IV, `128-bit` auth tag) + OS ACL (`icacls` / `0600`) | GitHub ETag `304` and rate-limit (`403`/`429`) response cache (`schemaVersion: 5`, auto-migrates legacy plaintext) |
+| `state.json` | **`AES-256-GCM`** (`96-bit` random IV, `128-bit` auth tag) + OS ACL (`icacls` / `0600`) | 14-day aggregate delta baseline and opaque seen comment IDs (`seenCommentIds`, zero message bodies or emails) |
+| `drafts.json` | **`AES-256-GCM`** (`96-bit` random IV, `128-bit` auth tag) + OS ACL (`icacls` / `0600`) | Locally staged post and video drafts (`createDraftStore`, auto-migrates legacy plaintext) |
+| `growth-tracker.json` & `growth-cache.json` | **`AES-256-GCM`** (`96-bit` random IV, `128-bit` auth tag) + OS ACL (`icacls` / `0600`) | Local PR/directory/outreach/wait-wall tracker items and 5-minute PR/route status cache (Gmail reply cross-matching runs strictly in RAM) |
+| `tech-wire-cache.json` | **`AES-256-GCM`** (`96-bit` random IV, `128-bit` auth tag) + OS ACL (`icacls` / `0600`) | 15-minute offline fallback cache for public `boobyte.com/news` benchmark dispatches |
+| `.vault.key` | **Windows `DPAPI (CurrentUser)`** (`ProtectedData.Protect` `dpapi:...`) + `icacls` user-SID ACL; **POSIX `0600`** on macOS/Linux | `256-bit` master key shared by the credential vault and encrypted local caches (passed via `stdin`/`stdout`, never CLI arguments) |
+| **Support & Social Inbox** *(Gmail, YouTube Held, Social Comments)* | **Ephemeral in-memory RAM only (`0` disk cache files)** | Fetched read-only on demand (`gmail.readonly` GET-only + official comment APIs), held strictly in process memory, stripped before `snapshot-cache.json` writes, and recursively OTP/secret-scrubbed on MCP outputs (`OTP_LEAK_COUNT=0`) |
+| `pulse.config.json` | Plain JSON (non-secret configuration) | Public channel handles, repository names, package names, and UI theme/watermark preferences (`0` tokens, `0` metrics, `0` inbox messages) |
+| `exports/*.png` | User-initiated PNG image files | Created only when you explicitly click Flex Card PNG export / Beam handoff |
+
+---
+
 ## Security & Local Threat Model
 
 - **Loopback Only:** Binds strictly to `127.0.0.1` (never `0.0.0.0`).
 - **Zero Startup Phone-Home:** Makes zero outbound network requests until you configure a data source, and never pings `boobyte.com` for update checks, license checks, or usage analytics.
 - **DNS-Rebinding & CSRF Guards:** Rejects unexpected `Host` headers outside `127.0.0.1:<port>`, `localhost:<port>`, and `[::1]:<port>` (`403`), blocks `TRACE`/`TRACK` (`405`), enforces `Origin` (including `Origin: null` rejection), `Referer`, `Sec-Fetch-Site` (`same-origin`/`none` only), `X-Pulse-Request: 1`, and `Content-Type: application/json` on all mutating routes (`403`/`415`), blocks cross-site `GET /api/*` probes (`403`), and caps JSON bodies at `32 KiB` (`413`).
 - **Strict CSP, CORP & Redirect Hygiene:** `script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'` plus `Cross-Origin-Resource-Policy: same-origin` (zero inline scripts or inline handlers). Upstream HTTP redirects across origins automatically strip `Authorization` and `Cookie` headers.
-- **Credential Vault (`AES-256-GCM` + OS Key Protection):**
-  - Stored locally under `%LOCALAPPDATA%\BooBytePulse` (Windows), `~/Library/Application Support/BooBytePulse` (macOS), or `~/.config/boobyte-pulse` (Linux).
-  - On **Windows**, the 256-bit vault key in `.vault.key` is wrapped with **Windows DPAPI (`CurrentUser` scope)** and restricted to your user SID via `icacls.exe`. On **macOS and Linux**, `.vault.key` is written with `0600` owner-only permissions.
-  - `/api/credentials` returns boolean presence flags only; raw secrets are never returned over HTTP.
-  - *Threat boundary:* Protects against browser/XSS inspection, cross-origin localhost attacks, accidental screen-shares, and other non-admin OS accounts, not against malicious code already running as your own logged-in OS user. See [SECURITY.md](./SECURITY.md) for the full threat model.
+- **Honest Local Threat Boundary:**
+  - `AES-256-GCM` at-rest encryption (`.vault.key` wrapped via Windows `DPAPI CurrentUser` / POSIX `0600`) + RAM-only inbox handling protects against browser/XSS inspection, cross-origin `localhost` attacks, accidental screen-shares, LLM/MCP OTP exfiltration, unencrypted file-copy leaks, and other non-admin OS accounts on a shared machine.
+  - It does **not** claim to defend against malicious code already executing as your own logged-in OS user (which shares `CurrentUser` DPAPI and `0600` ownership, just like `~/.ssh` or `~/.aws/credentials`). Use least-privilege tokens (such as Fine-Grained GitHub PATs with `Administration: Read-only` + `Metadata: Read-only` and zero write access). See [SECURITY.md](./SECURITY.md) for the complete threat model.
 
 ---
 

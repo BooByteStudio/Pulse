@@ -345,6 +345,122 @@ function dpapiUnprotectWin32(dpapiPayload) {
   }
 }
 
+const sharedVaultKeyCache = new Map();
+
+function loadOrCreateMasterKeyForDir(dirPath = resolveDefaultDataDir(), { bypassSharedCache = false } = {}) {
+  const resolvedDir = path.resolve(dirPath);
+  const keyPath = path.join(resolvedDir, '.vault.key');
+  fs.mkdirSync(resolvedDir, { recursive: true });
+
+  if (fs.existsSync(keyPath)) {
+    const stored = fs.readFileSync(keyPath, 'utf8').trim();
+    if (!bypassSharedCache) {
+      const hit = sharedVaultKeyCache.get(keyPath);
+      if (hit && hit.stored === stored) {
+        return hit.keyBuf;
+      }
+    }
+    if (stored.startsWith('dpapi:')) {
+      const unwrapped = dpapiUnprotectWin32(stored);
+      if (unwrapped) {
+        sharedVaultKeyCache.set(keyPath, { stored, keyBuf: unwrapped });
+        return unwrapped;
+      }
+    } else if (/^[0-9a-f]{64}$/i.test(stored)) {
+      const rawBuf = Buffer.from(stored, 'hex');
+      let finalStored = stored;
+      if (process.platform === 'win32' && process.env.BOOBYTE_PULSE_DISABLE_DPAPI !== '1') {
+        const wrapped = dpapiProtectWin32(rawBuf);
+        if (wrapped) {
+          writeFileAtomic(keyPath, `${wrapped}\n`, { lockPerms: true });
+          finalStored = wrapped;
+        }
+      }
+      sharedVaultKeyCache.set(keyPath, { stored: finalStored, keyBuf: rawBuf });
+      return rawBuf;
+    }
+  }
+
+  const freshKey = crypto.randomBytes(32);
+  const wrapped = dpapiProtectWin32(freshKey);
+  const storedPayload = wrapped || freshKey.toString('hex');
+  writeFileAtomic(keyPath, `${storedPayload}\n`, { lockPerms: true });
+  sharedVaultKeyCache.set(keyPath, { stored: storedPayload, keyBuf: freshKey });
+  return freshKey;
+}
+
+export function isEncryptedJsonEnvelope(value) {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      value.alg === 'aes-256-gcm' &&
+      typeof value.iv === 'string' &&
+      typeof value.tag === 'string' &&
+      typeof value.ciphertext === 'string'
+  );
+}
+
+export function writeEncryptedJson(filePath, value, { keyDir } = {}) {
+  if (!filePath) return false;
+  const resolvedKeyDir = path.resolve(keyDir || path.dirname(filePath));
+  const key = loadOrCreateMasterKeyForDir(resolvedKeyDir);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(value), 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  const envelope = {
+    schemaVersion: 1,
+    alg: 'aes-256-gcm',
+    updatedAt: new Date().toISOString(),
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    ciphertext: ciphertext.toString('base64'),
+  };
+  writeFileAtomic(filePath, JSON.stringify(envelope, null, 2) + '\n', { lockPerms: true });
+  return true;
+}
+
+export function readEncryptedJson(filePath, fallback = null, { keyDir, migratePlaintext = true } = {}) {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return fallback;
+    const rawText = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    if (!rawText.trim()) return fallback;
+    const parsed = JSON.parse(rawText);
+    if (!parsed || typeof parsed !== 'object') return fallback;
+
+    const resolvedKeyDir = path.resolve(keyDir || path.dirname(filePath));
+
+    // Look for AES-256-GCM envelope (reject malformed/tampered envelopes cleanly)
+    if (!Array.isArray(parsed) && parsed.alg !== undefined) {
+      if (!isEncryptedJsonEnvelope(parsed)) return fallback;
+      const key = loadOrCreateMasterKeyForDir(resolvedKeyDir);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parsed.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(parsed.tag, 'base64'));
+      const plain = Buffer.concat([
+        decipher.update(Buffer.from(parsed.ciphertext, 'base64')),
+        decipher.final(),
+      ]).toString('utf8');
+      return JSON.parse(plain);
+    }
+
+    // Backward-compatible auto-migration for legacy plaintext JSON files on disk
+    if (migratePlaintext) {
+      try {
+        writeEncryptedJson(filePath, parsed, { keyDir: resolvedKeyDir });
+      } catch {
+        // Non-fatal on read-only filesystems
+      }
+    }
+    return parsed;
+  } catch {
+    return fallback;
+  }
+}
+
 export function createConfigStore(dataDir = resolveDefaultDataDir()) {
   const rootDir = path.resolve(dataDir);
   const configPath = path.join(rootDir, 'pulse.config.json');
@@ -361,41 +477,9 @@ export function createConfigStore(dataDir = resolveDefaultDataDir()) {
 
   let cachedMasterKey = null;
 
-  function persistKeyToDisk(keyBuf) {
-    const wrapped = dpapiProtectWin32(keyBuf);
-    const payload = wrapped ? `${wrapped}\n` : `${keyBuf.toString('hex')}\n`;
-    writeFileAtomic(keyPath, payload, { lockPerms: true });
-  }
-
   function getOrCreateMasterKey() {
     if (cachedMasterKey) return cachedMasterKey;
-    fs.mkdirSync(rootDir, { recursive: true });
-
-    if (fs.existsSync(keyPath)) {
-      const stored = fs.readFileSync(keyPath, 'utf8').trim();
-      if (stored.startsWith('dpapi:')) {
-        const unwrapped = dpapiUnprotectWin32(stored);
-        if (unwrapped) {
-          cachedMasterKey = unwrapped;
-          return cachedMasterKey;
-        }
-      } else if (/^[0-9a-f]{64}$/i.test(stored)) {
-        const rawBuf = Buffer.from(stored, 'hex');
-        // Transparently upgrade legacy plaintext hex key to DPAPI on Windows
-        if (process.platform === 'win32' && process.env.BOOBYTE_PULSE_DISABLE_DPAPI !== '1') {
-          const wrapped = dpapiProtectWin32(rawBuf);
-          if (wrapped) {
-            writeFileAtomic(keyPath, `${wrapped}\n`, { lockPerms: true });
-          }
-        }
-        cachedMasterKey = rawBuf;
-        return cachedMasterKey;
-      }
-    }
-
-    const freshKey = crypto.randomBytes(32);
-    persistKeyToDisk(freshKey);
-    cachedMasterKey = freshKey;
+    cachedMasterKey = loadOrCreateMasterKeyForDir(rootDir, { bypassSharedCache: true });
     return cachedMasterKey;
   }
 

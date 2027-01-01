@@ -1,6 +1,5 @@
 // GitHub REST API v3 provider for public releases, asset classification, PR status, and ETag caching.
-import fs from 'node:fs';
-import path from 'node:path';
+import { readEncryptedJson, writeEncryptedJson } from '../config-store.mjs';
 import { httpRequest, safeNum, safeTime } from '../http-client.mjs';
 
 export const GITHUB_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -79,30 +78,22 @@ export function parseTrackedPr(prJson, repoSlug = '') {
 
 function loadDiskCache(cacheFile) {
   if (!cacheFile) return { schemaVersion: GITHUB_CACHE_SCHEMA_VERSION, urls: {}, snapshot: null, snapshotSavedAt: 0 };
-  try {
-    if (!fs.existsSync(cacheFile)) {
-      return { schemaVersion: GITHUB_CACHE_SCHEMA_VERSION, urls: {}, snapshot: null, snapshotSavedAt: 0 };
-    }
-    const raw = JSON.parse(fs.readFileSync(cacheFile, 'utf8').replace(/^\uFEFF/, ''));
-    if (safeNum(raw?.schemaVersion) !== GITHUB_CACHE_SCHEMA_VERSION) {
-      return { schemaVersion: GITHUB_CACHE_SCHEMA_VERSION, urls: {}, snapshot: null, snapshotSavedAt: 0 };
-    }
-    return {
-      schemaVersion: GITHUB_CACHE_SCHEMA_VERSION,
-      urls: raw?.urls && typeof raw.urls === 'object' ? raw.urls : {},
-      snapshot: raw?.snapshot || null,
-      snapshotSavedAt: safeNum(raw?.snapshotSavedAt),
-    };
-  } catch {
+  const raw = readEncryptedJson(cacheFile, null);
+  if (!raw || safeNum(raw?.schemaVersion) !== GITHUB_CACHE_SCHEMA_VERSION) {
     return { schemaVersion: GITHUB_CACHE_SCHEMA_VERSION, urls: {}, snapshot: null, snapshotSavedAt: 0 };
   }
+  return {
+    schemaVersion: GITHUB_CACHE_SCHEMA_VERSION,
+    urls: raw?.urls && typeof raw.urls === 'object' ? raw.urls : {},
+    snapshot: raw?.snapshot || null,
+    snapshotSavedAt: safeNum(raw?.snapshotSavedAt),
+  };
 }
 
 function saveDiskCache(cacheFile, cache) {
   if (!cacheFile) return;
   try {
-    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-    fs.writeFileSync(cacheFile, JSON.stringify(cache, null, 2) + '\n', 'utf8');
+    writeEncryptedJson(cacheFile, cache);
   } catch {
     // Non-fatal
   }

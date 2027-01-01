@@ -1,6 +1,7 @@
 // Parallel provider aggregator, 14-day history state store, SWR snapshot cache, and reply router.
 import fs from 'node:fs';
 import path from 'node:path';
+import { readEncryptedJson, writeEncryptedJson } from './config-store.mjs';
 import { httpRequest, safeNum, safeTime, withSourceTimeout } from './http-client.mjs';
 import { fetchGitHub } from './providers/github.mjs';
 import { fetchPackages } from './providers/packages.mjs';
@@ -39,17 +40,12 @@ export function buildRuntimeTelemetry({
 }
 
 export function loadState(statePath) {
-  try {
-    if (!statePath || !fs.existsSync(statePath)) return null;
-    return JSON.parse(fs.readFileSync(statePath, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return null;
-  }
+  const parsed = readEncryptedJson(statePath, null);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
 }
 
 export function saveState(snapshot, statePath) {
   if (!statePath) return null;
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
   const prevState = loadState(statePath);
 
   const failedPrefixes = new Set(
@@ -99,30 +95,83 @@ export function saveState(snapshot, statePath) {
       grossRevenueCents: snapshot.funnel?.grossRevenueCents ?? snapshot.totals?.revenueCents ?? 0,
     },
   };
-  fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  writeEncryptedJson(statePath, state);
   return state;
 }
 
-export function loadSnapshotCache(cacheFile) {
-  try {
-    if (!cacheFile || !fs.existsSync(cacheFile)) return null;
-    const raw = JSON.parse(fs.readFileSync(cacheFile, 'utf8').replace(/^\uFEFF/, ''));
-    if (!raw?.snapshot || raw.snapshot.ok !== true) return null;
-    return { savedAtMs: safeNum(raw.savedAtMs), snapshot: raw.snapshot };
-  } catch {
-    return null;
+function stripEphemeralInboxForDisk(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  const strippedPlatforms = {};
+  for (const [k, p] of Object.entries(snapshot.platforms || {})) {
+    if (!p || typeof p !== 'object') {
+      strippedPlatforms[k] = p;
+      continue;
+    }
+    strippedPlatforms[k] = {
+      ...p,
+      ...(Array.isArray(p.comments) ? { comments: [] } : {}),
+      ...(Array.isArray(p.heldComments) ? { heldComments: [] } : {}),
+    };
   }
+  const si = snapshot.supportInbox;
+  const strippedSupportInbox =
+    si && typeof si === 'object'
+      ? {
+          ok: Boolean(si.ok),
+          readOnly: true,
+          ephemeralRamOnly: true,
+          gmailConfigured: Boolean(si.gmailConfigured),
+          gmailError: '',
+          youtubeHeldAuthorized: Boolean(si.youtubeHeldAuthorized),
+          youtubeHeldStatus: si.youtubeHeldStatus || 'oauth_required',
+          setupHint: si.setupHint || '',
+          counts: {
+            total: 0,
+            p0: 0,
+            p1: 0,
+            p2: 0,
+            noise: 0,
+            gmailTotal: 0,
+            youtubeHeld: 0,
+            spam: 0,
+            promotions: 0,
+            unread: 0,
+          },
+          items: [],
+        }
+      : undefined;
+
+  return {
+    ...snapshot,
+    platforms: strippedPlatforms,
+    comments: [],
+    ...(strippedSupportInbox ? { supportInbox: strippedSupportInbox } : {}),
+  };
+}
+
+export function loadSnapshotCache(cacheFile) {
+  const raw = readEncryptedJson(cacheFile, null);
+  if (!raw?.snapshot || raw.snapshot.ok !== true) return null;
+  // Ensure any migrated legacy snapshot cache also strips inbox/comment message bodies in RAM & on disk
+  const hadInboxItems =
+    (Array.isArray(raw.snapshot.comments) && raw.snapshot.comments.length > 0) ||
+    (Array.isArray(raw.snapshot.supportInbox?.items) && raw.snapshot.supportInbox.items.length > 0);
+  const cleanSnap = hadInboxItems ? stripEphemeralInboxForDisk(raw.snapshot) : raw.snapshot;
+  if (hadInboxItems) {
+    try {
+      writeEncryptedJson(cacheFile, { schemaVersion: 1, savedAtMs: safeNum(raw.savedAtMs), snapshot: cleanSnap });
+    } catch {
+      // Non-fatal
+    }
+  }
+  return { savedAtMs: safeNum(raw.savedAtMs), snapshot: cleanSnap };
 }
 
 export function saveSnapshotCache(snapshot, cacheFile) {
   if (!cacheFile || !snapshot || snapshot.ok !== true) return;
   try {
-    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-    fs.writeFileSync(
-      cacheFile,
-      JSON.stringify({ schemaVersion: 1, savedAtMs: Date.now(), snapshot }, null, 2) + '\n',
-      'utf8'
-    );
+    const diskSnapshot = stripEphemeralInboxForDisk(snapshot);
+    writeEncryptedJson(cacheFile, { schemaVersion: 1, savedAtMs: Date.now(), snapshot: diskSnapshot });
   } catch {
     // Non-fatal
   }
@@ -521,7 +570,7 @@ export function createSnapshotCacheController({
     }
     if (cachedEntry?.snapshot) {
       const ageMs = Math.max(0, Date.now() - cachedEntry.savedAtMs);
-      const isFresh = ageMs < freshTtlMs;
+      const isFresh = ageMs < freshTtlMs && !cachedEntry.snapshot.supportInbox?.ephemeralRamOnly;
       if (!isFresh) {
         runRefresh({ forceGithub: false }).catch(() => {});
       }
